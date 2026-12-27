@@ -13,6 +13,8 @@ use std::time::Duration;
 
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
+use crate::github;
+
 /// 桌面版固定应用 origin 端口（ADR-0003）；`XIAOGIT_PORT` 仅用于测试/调试覆盖。
 pub const DEFAULT_PORT: u16 = 17518;
 /// 端口覆盖环境变量。
@@ -61,6 +63,8 @@ pub struct Options {
     pub test_routes: bool,
     /// 收到 `POST /focus` 时在服务线程上调用。
     pub on_focus: Arc<dyn Fn() + Send + Sync>,
+    /// GitHub 客户端配置（默认指向真实 GitHub，测试可指向本地假上游）。
+    pub github: github::Config,
 }
 
 struct Context {
@@ -69,6 +73,7 @@ struct Context {
     ready: bool,
     test_routes: bool,
     on_focus: Arc<dyn Fn() + Send + Sync>,
+    github: github::Github,
 }
 
 /// 运行中的内置服务；析构时停止接收循环并释放监听端口。
@@ -114,6 +119,7 @@ pub fn serve(listener: TcpListener, options: Options) -> RunningServer {
         ready: options.ready,
         test_routes: options.test_routes,
         on_focus: options.on_focus,
+        github: github::Github::new(options.github),
     });
     let accept_server = Arc::clone(&server);
     let thread = thread::spawn(move || loop {
@@ -187,6 +193,14 @@ fn handle(request: Request, context: &Context) {
             (context.on_focus)();
             respond_json(request, 200, "{}");
         }
+        "/search" => {
+            let result = context.github.search(query);
+            respond_github(request, result);
+        }
+        "/images" => {
+            let result = context.github.images(query);
+            respond_github(request, result);
+        }
         "/__slow" if context.test_routes => {
             thread::sleep(Duration::from_millis(slow_delay_ms(query)));
             respond_json(request, 200, "{}");
@@ -218,6 +232,24 @@ fn json_response(status: u16, body: &str) -> Response<std::io::Cursor<Vec<u8>>> 
 
 fn respond_json(request: Request, status: u16, body: &str) {
     let _ = request.respond(json_response(status, body));
+}
+
+/// 非 GitHub 状态错误的统一中文提示（上游 server.mjs 兜底文案）。
+const GENERIC_ERROR: &str = "网络请求失败，请稍后再试";
+
+/// GitHub 路由响应：成功 200 返回 JSON 正文；失败统一 502，GitHub 状态错误保留上游中文提示。
+fn respond_github(request: Request, result: Result<String, github::Error>) {
+    let (status, body) = match result {
+        Ok(body) => (200, body),
+        Err(github::Error::Status(status)) => (
+            502,
+            serde_json::json!({ "error": format!("GitHub 暂时无法返回数据（{status}）") }).to_string(),
+        ),
+        Err(github::Error::Other(_)) => {
+            (502, serde_json::json!({ "error": GENERIC_ERROR }).to_string())
+        }
+    };
+    respond_json(request, status, &body);
 }
 
 fn header(name: &str, value: &str) -> Header {

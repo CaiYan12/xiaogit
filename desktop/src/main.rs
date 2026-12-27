@@ -5,6 +5,7 @@
 //! 桌面版 01 打通「窗口 + WebView2 + 生命周期」；桌面版 02（#3）在进程内启动
 //! 内置服务（只监听 127.0.0.1），窗口改为加载 `http://127.0.0.1:<port>/`。
 
+mod github;
 mod server;
 mod version;
 
@@ -96,6 +97,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             on_focus: std::sync::Arc::new(move || {
                 let _ = proxy.send_event(UserEvent::Focus);
             }),
+            github: github::Config::default(),
         },
     );
     let url = format!("http://127.0.0.1:{}/", running.port());
