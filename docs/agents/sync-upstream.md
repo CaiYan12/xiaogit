@@ -36,7 +36,7 @@ git merge main
 
 看第 1 步 `git diff --stat`：
 
-- **只改了 `public/*`、`README.md`、`docs/*`、`dsh/`、`workbuddy/`**：无需改 Rust，重新构建即嵌入新的前端资源。
+- **只改了 `public/*`、`README.md`、`docs/*`、`dsh/`、`workbuddy/`**：无需改 Rust；其中只有 `public/*` 在编译期嵌入，改了它才需要重新构建（其余文件不影响桌面版产物）。
 - **改了 `server.mjs` / `github.mjs`**：按 `desktop/PARITY.md` 的逐项对照表把差异移植到 `desktop/src/server.rs`、`github.rs`、`ai.rs`（出网/缓存规则在 `github.rs` 与 `ai.rs`），并：
   1. 更新 `desktop/PARITY.md` 中对应条目为新的上游行为（若「已知差异」不再成立则删除）。
   2. 在 `desktop/tests/` 补/改测试；若涉及可观测 HTTP 契约，在 `desktop/tools/parity-check.mjs` 加用例。

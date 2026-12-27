@@ -1,6 +1,6 @@
 # 小Git书桌面版
 
-Rust（tao + wry + 内置本地服务）桌面版：单 exe，前端与本地服务源码在仓库根目录。设计见
+Rust（tao + wry + 内置服务）桌面版：单 exe，前端与本地服务源码在仓库根目录。设计见
 `docs/superpowers/specs/2026-12-27-xiaogit-desktop-design.md`，上游 JS → Rust 行为对照见
 [`PARITY.md`](PARITY.md)，同步上游流程见 `docs/agents/sync-upstream.md`。
 
@@ -23,7 +23,7 @@ exe 可放在任意位置，不依赖 Node.js 或仓库目录（仅依赖系统�
   `xgit-activity`、会话），与 Chrome/Edge 完全隔离；应用 origin 固定为 `http://127.0.0.1:17518`。
 - `%LOCALAPPDATA%\xiaogit-desktop\window.json` — 窗口位置、大小与最大化状态；文件缺失、损坏或窗口在屏幕外时回退到默认居中。
 - 删除整个 `%LOCALAPPDATA%\xiaogit-desktop` 即清空应用数据与窗口几何（等价于重置）。
-- 应用不写注册表、不写 exe 所在目录（构建缓存另在 `%LOCALAPPDATA%\xiaogit-desktop\cargo-target`）。
+- 应用数据与配置均写在 `%LOCALAPPDATA%\xiaogit-desktop`（WebView2 用户数据由 `WebContext` 显式指定）；不写注册表。构建缓存也在该目录的 `cargo-target` 下。
 
 ## 环境变量
 
@@ -68,7 +68,7 @@ Rust 内置服务（`xiaogit-desktop.exe --serve`，`XIAOGIT_PORT` 指定空闲�
 5 个静态资源字节与 `Content-Type`、`/search`、`/images`、`/ai` 的错误路径，以及设置
 `DEEPSEEK_API_KEY` 时 `/status` 的 `ready` 状态。`/search` 的结果值易变，只比对结构与字段类型。
 
-前置：已 `npm ci`（Node 版 `/icons.js` 取自 `node_modules/lucide`）、已运行 `build.ps1`、5178 端口空闲。
+前置：已 `npm ci`（本地版 `/icons.js` 取自 `node_modules/lucide`）、已运行 `build.ps1`、5178 端口空闲。
 
 ```powershell
 node desktop\tools\parity-check.mjs
@@ -132,7 +132,7 @@ node desktop\tools\parity-check.mjs
 - **密钥不生效**：确认 `DEEPSEEK_API_KEY` 在启动进程前设置且非空，访问 `http://127.0.0.1:17518/status` 应返回 `{"ready":true}`；环境变量只在启动时读取，修改后需重启应用。
 - **外链没有用系统浏览器打开 / 复制失败**：确认默认浏览器为 Chrome 或 Edge；外链由外壳交给 `ShellExecuteW`，剪贴板读与连续自动下载已由权限回调放行。
 - **改了 `public/*` 或 `desktop/src/*` 后行为没变**：前端资源编译期嵌入，必须重新运行 `powershell -File desktop\tools\build.ps1`。
-- **构建报错找不到链接器 / `rc.exe`**：安装 MSVC Build Tools 与 Windows SDK；编译缓存在 `%LOCALAPPDATA%\xiaogit-desktop\cargo-target`，可整体删除后重试（仓库内不会产生 `target/`）。
+- **构建报错找不到链接器 / `rc.exe`**：安装 MSVC Build Tools 与 Windows SDK；编译缓存在 `%LOCALAPPDATA%\xiaogit-desktop\cargo-target`，可整体删除后重试。按本文命令（`build.ps1` 或设置 `CARGO_TARGET_DIR`）执行时仓库内不会产生 `target/`；直接裸跑 `cargo` 会在 `desktop/target` 生成目录（未 gitignore）。
 - **对照测试提示缺少 lucide**：在仓库根运行 `npm ci`；提示 5178 被占用：关闭 `npm start` 或其它占用 5178 的进程。
 - **`release.ps1` 报版本不一致**：改完 `desktop/version.json` 后先重新运行 `build.ps1`；脚本会校验 exe 的 `--version` 与 Windows 文件版本。
 - **`--version` / `--license` 在终端看不到输出**：exe 是 GUI 子系统程序，从终端运行时会附着父控制台；在 PowerShell 中可用 `.\desktop\dist\xiaogit-desktop.exe --version | Out-String` 捕获输出。

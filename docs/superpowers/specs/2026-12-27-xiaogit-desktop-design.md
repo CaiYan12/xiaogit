@@ -9,7 +9,7 @@
 ## 目标 / 非目标
 
 **目标**
-- 单 exe 自包含：外壳 + 内置本地服务 + 嵌入前端，零外部运行时（仅系统自带 WebView2）。
+- 单 exe 自包含：外壳 + 内置服务 + 嵌入前端，零外部运行时（仅系统自带 WebView2）。
 - 行为与上游本地版（`npm start`）等价：静态页、`/status`、`/search`、`/images`、`/ai`、10 分钟缓存与全部过滤/限制规则。
 - 生命周期与 Electron 一致：关窗即退出，无后台残驻、无孤儿进程（纯单进程天然满足）。
 - 对上游已跟踪文件零修改：所有改动只落在新增路径，`git merge upstream/main` 永远无冲突。
@@ -18,7 +18,7 @@
 **非目标**
 - 不做安装程序、不写注册表、不做开机自启、不做系统托盘。
 - 不做自动更新、不做代码签名、不做 macOS/Linux 版。
-- 不改上游前端/服务代码来迁就桌面壳；不把桌面改动 PR 回上游（除非用户日后要求）。
+- 不改上游前端/服务代码来迁就外壳；不把桌面改动 PR 回上游（除非用户日后要求）。
 - 不实现 `--stdin-key`（GUI 无此场景）；保留 `DEEPSEEK_API_KEY` 环境变量兜底。
 
 ## 约束（已核实的事实）
@@ -69,7 +69,7 @@ desktop/
   src/shell.rs          导航/外链分类、devtools 开关、权限回调（纯逻辑）
   src/download.rs       导出下载纯逻辑（另存为初值、IPC 文件名、脚本调用串）
   src/download_ui.js    注入脚本（进度条/提示/a[download] 兜底上报）
-  src/win.rs            原生另存为对话框、ShellExecuteW 打开外链、下载目录、IsZoomed、窗口图标句柄
+  src/win.rs            原生另存为对话框、ShellExecuteW 打开外链、下载目录、IsZoomed、窗口句柄（HWND，作为对话框 owner）
   src/window_state.rs   窗口几何持久化与数据目录规则
   src/lucide.rs         lucide 资源定位（node_modules 优先，vendor 回退）
   src/version.rs        版本格式化（显示版本与 Windows 四段版本）
@@ -170,7 +170,7 @@ powershell -File desktop\tools\build.ps1             # CARGO_TARGET_DIR 指向 %
 2026-12-27 文档收尾（#11）时核对实现与设计的差异，均记录如下：
 
 - **快捷方式脚本未实现**：设计中的 `tools/create-shortcuts.ps1` 未落地；不自动创建桌面/开始菜单快捷方式，exe 可直接运行。
-- **新增模块/文件**：`src/shell.rs`、`src/download.rs`、`src/download_ui.js`、`src/window_state.rs`、`src/version.rs`、`src/lucide.rs`、`icon-32.rgba`、`version.json`、`tests/`、`tools/release.ps1`、`tools/gen-icon.mjs`、`vendor/LICENSE`、`PARITY.md`（见上方工程结构）。
+- **新增模块/文件**：`src/shell.rs`、`src/download.rs`、`src/window_state.rs`、`src/version.rs`、`src/lucide.rs`、`icon-32.rgba`、`version.json`、`tests/`、`tools/release.ps1`、`tools/gen-icon.mjs`、`vendor/LICENSE`（`src/download_ui.js` 与 `PARITY.md` 已在原设计结构中）。
 - **CLI 开关**：`--serve`（无窗口运行内置服务）、`--version`、`--license`（打印内嵌 lucide ISC 许可）为设计外新增；`--stdin-key` 仍未实现。
 - **测试慢路由**：`GET /__slow` 仅在 `XIAOGIT_TEST_ROUTES=1` 时启用，用于并发/超时测试，正常使用返回 404。
 - **权限回调**：放行 `ClipboardRead` 与 `AutomaticDownloads`（连续导出脚本时 WebView2 会拦截第二次自动下载），而非仅在剪贴板写被拒时兜底。

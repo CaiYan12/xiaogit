@@ -1,6 +1,6 @@
 # AGENTS.md
 
-小Git书（RED.git）的二次开发分支：在上游 `bigww41/xiaogit`（MIT）基础上维护本地版和桌面 App。
+小Git书（RED.git）的二次开发分支：在上游 `bigww41/xiaogit`（MIT）基础上维护本地版和桌面版。
 
 ## Repo layout
 
