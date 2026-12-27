@@ -117,11 +117,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let monitors: Vec<window_state::Rect> = event_loop
         .available_monitors()
-        .map(|monitor| {
-            let position = monitor.position();
-            let size = monitor.size();
-            window_state::Rect::new(position.x, position.y, size.width, size.height)
-        })
+        .map(|monitor| monitor_rect(&monitor))
         .collect();
     let restored = window_state::load(&state_path)
         .and_then(|saved| window_state::restore(saved, &monitors));
@@ -149,7 +145,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let window = window_builder.build(&event_loop)?;
 
     // 正常（非最大化）几何：恢复自 window.json，首次启动则居中到主显示器。
-    let mut normal = match restored {
+    let mut normal_geometry = match restored {
         Some(saved) => window_state::Geometry {
             maximized: false,
             ..saved
@@ -161,13 +157,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .primary_monitor()
                 .or_else(|| event_loop.available_monitors().next())
                 .map(|monitor| {
-                    let position = monitor.position();
-                    let size = monitor.size();
-                    window_state::centered(
-                        outer.width,
-                        outer.height,
-                        window_state::Rect::new(position.x, position.y, size.width, size.height),
-                    )
+                    window_state::centered(outer.width, outer.height, monitor_rect(&monitor))
                 })
                 .unwrap_or((0, 0));
             window.set_outer_position(PhysicalPosition::new(x, y));
@@ -221,7 +211,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             } => {
                 let geometry = window_state::Geometry {
                     maximized: window.is_maximized() || win::is_zoomed(&window),
-                    ..normal
+                    ..normal_geometry
                 };
                 window_state::save(&state_path, &geometry);
                 *control_flow = ControlFlow::Exit;
@@ -231,8 +221,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ..
             } => {
                 if !win::is_zoomed(&window) && !window.is_minimized() {
-                    normal.x = position.x;
-                    normal.y = position.y;
+                    normal_geometry.x = position.x;
+                    normal_geometry.y = position.y;
                 }
             }
             Event::WindowEvent {
@@ -240,8 +230,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ..
             } => {
                 if !win::is_zoomed(&window) && !window.is_minimized() {
-                    normal.width = size.width;
-                    normal.height = size.height;
+                    normal_geometry.width = size.width;
+                    normal_geometry.height = size.height;
                 }
             }
             Event::UserEvent(UserEvent::Focus) => {
@@ -261,9 +251,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
 }
 
+/// 显示器 → 物理像素矩形（虚拟屏幕坐标）。
+fn monitor_rect(monitor: &tao::monitor::MonitorHandle) -> window_state::Rect {
+    let position = monitor.position();
+    let size = monitor.size();
+    window_state::Rect::new(position.x, position.y, size.width, size.height)
+}
+
 /// 请求已运行实例还原/聚焦/置前；首次实例可能还在启动，短暂重试等待其监听就绪。
-fn wake_existing(port: u16) -> bool {
-    const ATTEMPTS: u32 = 20;
+fn wake_existing(port: u16) -> bool {    const ATTEMPTS: u32 = 20;
     for attempt in 0..ATTEMPTS {
         if server::request_focus(port) {
             return true;

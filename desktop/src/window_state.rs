@@ -15,7 +15,7 @@ pub const DATA_DIR_NAME: &str = "xiaogit-desktop";
 pub const WINDOW_FILE: &str = "window.json";
 /// WebView2 用户数据子目录名（localStorage / IndexedDB 按应用 origin 存于此）。
 pub const WEBVIEW_DIR: &str = "webview";
-/// 最小窗口内尺寸（与 `WindowBuilder::with_min_inner_size` 一致）。
+/// 窗口内尺寸下限（物理像素；tao 创建窗口时还会按 `with_min_inner_size` 的逻辑尺寸与 DPI 再钳制）。
 pub const MIN_WIDTH: u32 = 960;
 pub const MIN_HEIGHT: u32 = 600;
 /// 默认窗口内尺寸（首次启动，逻辑像素）。

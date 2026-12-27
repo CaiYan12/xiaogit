@@ -2,14 +2,14 @@
 //!
 //! 桌面版 06（#7）：外链交系统默认浏览器；窗口几何记录时以 OS 实际状态判断最大化。
 
-/// 用系统默认浏览器打开 http(s) 外链；失败返回 `false`。
+/// 用系统默认浏览器打开 http(s) 外链。
 #[cfg(windows)]
-pub fn open_external(url: &str) -> bool {
+pub fn open_external(url: &str) {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let operation: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
     let file: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-    let result = unsafe {
+    unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             operation.as_ptr(),
@@ -17,15 +17,12 @@ pub fn open_external(url: &str) -> bool {
             std::ptr::null(),
             std::ptr::null(),
             SW_SHOWNORMAL,
-        )
-    };
-    result as isize > 32
+        );
+    }
 }
 
 #[cfg(not(windows))]
-pub fn open_external(_url: &str) -> bool {
-    false
-}
+pub fn open_external(_url: &str) {}
 
 /// 窗口当前是否处于最大化（直接查询 OS 状态，避免 tao 标志更新时序问题）。
 #[cfg(windows)]

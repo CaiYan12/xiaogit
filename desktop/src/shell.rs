@@ -17,19 +17,23 @@ pub enum NavAction {
     Deny,
 }
 
+/// 解析为 http(s) URL；其它协议或无法解析返回 `None`。
+fn parse_web_url(url: &str) -> Option<Url> {
+    Url::parse(url)
+        .ok()
+        .filter(|parsed| matches!(parsed.scheme(), "http" | "https"))
+}
+
 /// 是否为可交系统浏览器打开的 http(s) 地址。
 pub fn is_web_url(url: &str) -> bool {
-    matches!(Url::parse(url).ok().map(|parsed| parsed.scheme().to_string()).as_deref(), Some("http" | "https"))
+    parse_web_url(url).is_some()
 }
 
 /// 判断窗内导航目标：本应用 origin 放行；其它 http(s) 交系统浏览器；其余拒绝。
 pub fn classify_navigation(url: &str, app_origin: &str) -> NavAction {
-    let Ok(parsed) = Url::parse(url) else {
+    let Some(parsed) = parse_web_url(url) else {
         return NavAction::Deny;
     };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return NavAction::Deny;
-    }
     if let Ok(expected) = Url::parse(app_origin) {
         if parsed.origin() == expected.origin() {
             return NavAction::Allow;
