@@ -6,6 +6,7 @@
 //! 内置服务（只监听 127.0.0.1），窗口改为加载 `http://127.0.0.1:<port>/`。
 
 mod ai;
+mod download;
 mod github;
 mod server;
 mod shell;
@@ -25,6 +26,13 @@ enum UserEvent {
     Focus,
     /// 页面 `document.title` 变化，窗口标题跟随。
     Title(String),
+    /// 用户已确认另存为：下载开始，让注入脚本显示导出进度条。
+    DownloadStarted,
+    /// 下载结束（仅用户确认过的下载）：成功显示导出提示，失败显示「导出失败」。
+    DownloadDone {
+        ok: bool,
+        path: Option<std::path::PathBuf>,
+    },
 }
 
 fn main() {
@@ -173,12 +181,60 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let nav_origin = app_origin.clone();
     let mut web_context = WebContext::new(Some(webview_dir));
+
+    // 导出下载 UX：另存为对话框 + 注入脚本进度条/提示。
+    // 注入脚本经 IPC 上报 a[download] 文件名，作为 WebView2 未给建议文件名时的兜底。
+    let owner_hwnd: win::Hwnd = win::window_hwnd(&window).unwrap_or(std::ptr::null_mut());
+    let downloads_dir = win::downloads_dir();
+    let reported_name: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    // 只有用户确认另存为的下载才显示进度条/完成提示；取消后的失败回调要忽略。
+    let download_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let start_proxy = event_loop.create_proxy();
+    let done_proxy = event_loop.create_proxy();
+
+    let ipc_names = std::sync::Arc::clone(&reported_name);
+    let started_names = std::sync::Arc::clone(&reported_name);
+    let started_active = std::sync::Arc::clone(&download_active);
+    let completed_active = std::sync::Arc::clone(&download_active);
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_background_color(BACKGROUND)
         .with_devtools(devtools)
         .with_clipboard(true)
         .with_permission_handler(shell::permission_response)
+        .with_initialization_script(download::SCRIPT)
+        .with_ipc_handler(move |request| {
+            if let Some(name) = download::parse_ipc_message(request.body()) {
+                if let Ok(mut slot) = ipc_names.lock() {
+                    *slot = Some(name);
+                }
+            }
+        })
+        .with_download_started_handler(move |_url, path| {
+            // 先清零：上一次未完成的确认不能影响本次取消。
+            started_active.store(false, std::sync::atomic::Ordering::SeqCst);
+            let reported = started_names.lock().ok().and_then(|mut slot| slot.take());
+            let initial = download::resolve_save_path(
+                path.as_path(),
+                downloads_dir.as_deref(),
+                reported.as_deref(),
+            );
+            // 取消：拒绝下载，不显示进度条，也不产生文件。
+            let Some(chosen) = win::save_file_dialog(owner_hwnd, &initial) else {
+                return false;
+            };
+            *path = chosen;
+            started_active.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = start_proxy.send_event(UserEvent::DownloadStarted);
+            true
+        })
+        .with_download_completed_handler(move |_url, path, ok| {
+            if !completed_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let _ = done_proxy.send_event(UserEvent::DownloadDone { ok, path });
+        })
         .with_document_title_changed_handler(move |title| {
             let _ = title_proxy.send_event(UserEvent::Title(title));
         })
@@ -243,6 +299,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if !title.is_empty() {
                     window.set_title(&title);
                 }
+            }
+            Event::UserEvent(UserEvent::DownloadStarted) => {
+                let _ = webview.evaluate_script(&download::start_script());
+            }
+            Event::UserEvent(UserEvent::DownloadDone { ok, path }) => {
+                let _ = webview.evaluate_script(&download::done_script(ok, path.as_deref()));
             }
             _ => {}
         }
