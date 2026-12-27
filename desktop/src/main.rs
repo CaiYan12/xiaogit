@@ -8,7 +8,10 @@
 mod ai;
 mod github;
 mod server;
+mod shell;
 mod version;
+mod win;
+mod window_state;
 
 /// 窗口底色，防止 WebView2 加载期间白闪。
 const BACKGROUND: (u8, u8, u8, u8) = (0xf5, 0xf5, 0xf7, 0xff);
@@ -20,6 +23,8 @@ const INSTANCE_MUTEX: &str = "Local\\xiaogit-desktop";
 enum UserEvent {
     /// 已有实例经 `POST /focus` 请求唤出窗口。
     Focus,
+    /// 页面 `document.title` 变化，窗口标题跟随。
+    Title(String),
 }
 
 fn main() {
@@ -55,12 +60,12 @@ fn print_version() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     use tao::{
-        dpi::{LogicalSize, PhysicalPosition},
+        dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
         event::{Event, WindowEvent},
         event_loop::{ControlFlow, EventLoopBuilder},
         window::{Icon, WindowBuilder},
     };
-    use wry::WebViewBuilder;
+    use wry::{WebContext, WebViewBuilder};
 
     let port = server::configured_port();
     // 密钥只读启动时的环境变量（仅内存，不落盘）；空值视为未设置。
@@ -70,25 +75,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let test_routes = std::env::var("XIAOGIT_TEST_ROUTES")
         .map(|value| value == "1")
         .unwrap_or(false);
+    // release 版仅 XIAOGIT_DEVTOOLS=1 时启用 devtools；debug 构建默认启用。
+    let devtools = shell::devtools_enabled(
+        cfg!(debug_assertions),
+        std::env::var("XIAOGIT_DEVTOOLS").ok().as_deref(),
+    );
 
-    // 命名互斥量标记本应用实例；端口绑定失败时用它判断占用者是否为本应用。
+    // 命名互斥量标记本应用实例；已有实例时请求它还原/聚焦/置前并退出。
     let instance = InstanceMutex::acquire(INSTANCE_MUTEX);
+    if instance.as_ref().is_some_and(|mutex| mutex.already_running) && wake_existing(port) {
+        return Ok(());
+    }
+
+    let listener = server::bind(port)?;
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-
-    let listener = match server::bind(port) {
-        Ok(listener) => listener,
-        Err(err) => {
-            // 端口被占用：已有本应用实例则经 POST /focus 唤醒它并退出；否则报错退出，绝不换端口。
-            if instance.as_ref().is_some_and(|mutex| mutex.already_running)
-                && server::request_focus(port)
-            {
-                return Ok(());
-            }
-            return Err(Box::new(err));
-        }
-    };
+    let title_proxy = event_loop.create_proxy();
 
     let running = server::serve(
         listener,
@@ -102,33 +105,109 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ai: ai::Config::default(),
         },
     );
-    let url = format!("http://127.0.0.1:{}/", running.port());
+    let app_origin = format!("http://127.0.0.1:{}", running.port());
+    let url = format!("{app_origin}/");
+
+    // 数据目录：窗口几何与 WebView2 用户数据（localStorage / IndexedDB）都放在
+    // %LOCALAPPDATA%\xiaogit-desktop 下，与 Chrome/Edge 隔离。
+    let data_dir = window_state::app_data_dir();
+    let state_path = window_state::window_state_path(&data_dir);
+    let webview_dir = window_state::webview_data_dir(&data_dir);
+    let _ = std::fs::create_dir_all(&webview_dir);
+
+    let monitors: Vec<window_state::Rect> = event_loop
+        .available_monitors()
+        .map(|monitor| {
+            let position = monitor.position();
+            let size = monitor.size();
+            window_state::Rect::new(position.x, position.y, size.width, size.height)
+        })
+        .collect();
+    let restored = window_state::load(&state_path)
+        .and_then(|saved| window_state::restore(saved, &monitors));
 
     let icon = Icon::from_rgba(ICON_32.to_vec(), 32, 32)?;
-    let window = WindowBuilder::new()
+    let mut window_builder = WindowBuilder::new()
         .with_title("小Git书")
-        .with_inner_size(LogicalSize::new(1280.0, 860.0))
-        .with_min_inner_size(LogicalSize::new(960.0, 600.0))
+        .with_inner_size(LogicalSize::new(
+            window_state::DEFAULT_WIDTH as f64,
+            window_state::DEFAULT_HEIGHT as f64,
+        ))
+        .with_min_inner_size(LogicalSize::new(
+            window_state::MIN_WIDTH as f64,
+            window_state::MIN_HEIGHT as f64,
+        ))
         .with_background_color(BACKGROUND)
         .with_window_icon(Some(icon))
-        .with_visible(false)
-        .build(&event_loop)?;
-
-    // 首次启动居中到主显示器（按窗口外框尺寸计算）。
-    if let Some(monitor) = event_loop
-        .primary_monitor()
-        .or_else(|| event_loop.available_monitors().next())
-    {
-        let screen = monitor.size();
-        let outer = window.outer_size();
-        let x = monitor.position().x + (screen.width.saturating_sub(outer.width) / 2) as i32;
-        let y = monitor.position().y + (screen.height.saturating_sub(outer.height) / 2) as i32;
-        window.set_outer_position(PhysicalPosition::new(x, y));
+        .with_visible(false);
+    if let Some(saved) = restored {
+        window_builder = window_builder
+            .with_inner_size(PhysicalSize::new(saved.width, saved.height))
+            .with_position(PhysicalPosition::new(saved.x, saved.y))
+            .with_maximized(saved.maximized);
     }
+    let window = window_builder.build(&event_loop)?;
 
-    let webview = WebViewBuilder::new()
+    // 正常（非最大化）几何：恢复自 window.json，首次启动则居中到主显示器。
+    let mut normal = match restored {
+        Some(saved) => window_state::Geometry {
+            maximized: false,
+            ..saved
+        },
+        None => {
+            let inner = window.inner_size();
+            let outer = window.outer_size();
+            let (x, y) = event_loop
+                .primary_monitor()
+                .or_else(|| event_loop.available_monitors().next())
+                .map(|monitor| {
+                    let position = monitor.position();
+                    let size = monitor.size();
+                    window_state::centered(
+                        outer.width,
+                        outer.height,
+                        window_state::Rect::new(position.x, position.y, size.width, size.height),
+                    )
+                })
+                .unwrap_or((0, 0));
+            window.set_outer_position(PhysicalPosition::new(x, y));
+            window_state::Geometry {
+                x,
+                y,
+                width: inner.width,
+                height: inner.height,
+                maximized: false,
+            }
+        }
+    };
+
+    let nav_origin = app_origin.clone();
+    let mut web_context = WebContext::new(Some(webview_dir));
+    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_background_color(BACKGROUND)
+        .with_devtools(devtools)
+        .with_clipboard(true)
+        .with_permission_handler(shell::permission_response)
+        .with_document_title_changed_handler(move |title| {
+            let _ = title_proxy.send_event(UserEvent::Title(title));
+        })
+        .with_navigation_handler(move |target| {
+            match shell::classify_navigation(&target, &nav_origin) {
+                shell::NavAction::Allow => true,
+                shell::NavAction::OpenExternal => {
+                    win::open_external(&target);
+                    false
+                }
+                shell::NavAction::Deny => false,
+            }
+        })
+        .with_new_window_req_handler(move |target, _features| {
+            if shell::new_window_action(&target) == shell::NavAction::OpenExternal {
+                win::open_external(&target);
+            }
+            wry::NewWindowResponse::Deny
+        })
         .build(&window)?;
 
     window.set_visible(true);
@@ -140,18 +219,60 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                let geometry = window_state::Geometry {
+                    maximized: window.is_maximized() || win::is_zoomed(&window),
+                    ..normal
+                };
+                window_state::save(&state_path, &geometry);
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Moved(position),
+                ..
+            } => {
+                if !win::is_zoomed(&window) && !window.is_minimized() {
+                    normal.x = position.x;
+                    normal.y = position.y;
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(size),
+                ..
+            } => {
+                if !win::is_zoomed(&window) && !window.is_minimized() {
+                    normal.width = size.width;
+                    normal.height = size.height;
+                }
             }
             Event::UserEvent(UserEvent::Focus) => {
                 window.set_minimized(false);
                 window.set_visible(true);
                 window.set_focus();
             }
+            Event::UserEvent(UserEvent::Title(title)) => {
+                if !title.is_empty() {
+                    window.set_title(&title);
+                }
+            }
             _ => {}
         }
-        // 保持 WebView、内置服务与互斥量存活直到事件循环结束。
-        let _ = (&webview, &running, &instance);
+        // 保持 WebView、WebContext、内置服务与互斥量存活直到事件循环结束。
+        let _ = (&webview, &web_context, &running, &instance);
     });
+}
+
+/// 请求已运行实例还原/聚焦/置前；首次实例可能还在启动，短暂重试等待其监听就绪。
+fn wake_existing(port: u16) -> bool {
+    const ATTEMPTS: u32 = 20;
+    for attempt in 0..ATTEMPTS {
+        if server::request_focus(port) {
+            return true;
+        }
+        if attempt + 1 < ATTEMPTS {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    false
 }
 
 /// 单实例命名互斥量句柄；进程退出时由系统释放。
