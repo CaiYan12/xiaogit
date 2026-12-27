@@ -27,6 +27,17 @@ pub fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&
 }
 
 pub fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)]) -> Reply {
+    request_body(port, method, path, headers, &[])
+}
+
+/// 带请求体的请求；未显式给出 `Content-Length` 时按请求体长度补上。
+pub fn request_body(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Reply {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to built-in service");
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -38,11 +49,16 @@ pub fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)]) ->
     for (name, value) in headers {
         raw.push_str(&format!("{name}: {value}\r\n"));
     }
-    if method == "POST" && !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("Content-Length")) {
-        raw.push_str("Content-Length: 0\r\n");
+    if (method == "POST" || !body.is_empty())
+        && !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
+    {
+        raw.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     raw.push_str("Connection: close\r\n\r\n");
     stream.write_all(raw.as_bytes()).unwrap();
+    if !body.is_empty() {
+        stream.write_all(body).unwrap();
+    }
     let mut response = Vec::new();
     stream.read_to_end(&mut response).unwrap();
     let text = String::from_utf8_lossy(&response).into_owned();

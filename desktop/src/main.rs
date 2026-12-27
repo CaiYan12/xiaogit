@@ -5,6 +5,7 @@
 //! 桌面版 01 打通「窗口 + WebView2 + 生命周期」；桌面版 02（#3）在进程内启动
 //! 内置服务（只监听 127.0.0.1），窗口改为加载 `http://127.0.0.1:<port>/`。
 
+mod ai;
 mod github;
 mod server;
 mod version;
@@ -62,10 +63,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     use wry::WebViewBuilder;
 
     let port = server::configured_port();
-    // 密钥是否存在只看启动时的环境变量（仅内存，不落盘）。
-    let ready = std::env::var("DEEPSEEK_API_KEY")
-        .map(|key| !key.is_empty())
-        .unwrap_or(false);
+    // 密钥只读启动时的环境变量（仅内存，不落盘）；空值视为未设置。
+    let api_key = std::env::var("DEEPSEEK_API_KEY")
+        .ok()
+        .filter(|key| !key.is_empty());
     let test_routes = std::env::var("XIAOGIT_TEST_ROUTES")
         .map(|value| value == "1")
         .unwrap_or(false);
@@ -92,12 +93,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let running = server::serve(
         listener,
         server::Options {
-            ready,
+            api_key,
             test_routes,
             on_focus: std::sync::Arc::new(move || {
                 let _ = proxy.send_event(UserEvent::Focus);
             }),
             github: github::Config::default(),
+            ai: ai::Config::default(),
         },
     );
     let url = format!("http://127.0.0.1:{}/", running.port());

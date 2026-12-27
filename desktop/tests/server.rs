@@ -12,6 +12,10 @@ mod lucide;
 mod github;
 
 #[allow(dead_code)]
+#[path = "../src/ai.rs"]
+mod ai;
+
+#[allow(dead_code)]
 #[path = "../src/version.rs"]
 mod version;
 
@@ -29,10 +33,11 @@ use common::{request, start};
 
 fn options(ready: bool) -> Options {
     Options {
-        ready,
+        api_key: ready.then(|| "startup-key".to_string()),
         test_routes: true,
         on_focus: Arc::new(|| {}),
         github: Default::default(),
+        ai: Default::default(),
     }
 }
 
@@ -238,12 +243,13 @@ fn focus_counter() -> (Arc<AtomicUsize>, Options) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&calls);
     let options = Options {
-        ready: false,
+        api_key: None,
         test_routes: false,
         on_focus: Arc::new(move || {
             counter.fetch_add(1, Ordering::SeqCst);
         }),
         github: Default::default(),
+        ai: Default::default(),
     };
     (calls, options)
 }

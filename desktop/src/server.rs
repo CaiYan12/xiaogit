@@ -2,10 +2,11 @@
 //!
 //! 桌面版 02（#3）实现服务骨架、通用同源校验、`/status`、`/focus`；
 //! 桌面版 03（#4）在编译期嵌入上游前端并按上游路由提供静态资源；
-//! GitHub 与 AI 路由由后续票接入。
+//! 桌面版 04（#5）接入 GitHub 路由（`/search`、`/images`）；
+//! 桌面版 05（#6）接入 `/ai` 代理。
 
 use std::fmt;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
+use crate::ai;
 use crate::github;
 
 /// 桌面版固定应用 origin 端口（ADR-0003）；`XIAOGIT_PORT` 仅用于测试/调试覆盖。
@@ -57,23 +59,27 @@ pub fn configured_port() -> u16 {
 
 /// 内置服务选项。
 pub struct Options {
-    /// 启动时 `DEEPSEEK_API_KEY` 是否非空。
-    pub ready: bool,
+    /// 启动时读取的 `DEEPSEEK_API_KEY`（空值视为未设置；仅内存，不落盘）。
+    /// 非空时 `/status` 返回 `ready:true`，且 `/ai` 在请求体未带 `key` 时使用它。
+    pub api_key: Option<String>,
     /// 是否启用自测慢路由 `/__slow`（仅 `XIAOGIT_TEST_ROUTES=1` 时开启）。
     pub test_routes: bool,
     /// 收到 `POST /focus` 时在服务线程上调用。
     pub on_focus: Arc<dyn Fn() + Send + Sync>,
     /// GitHub 客户端配置（默认指向真实 GitHub，测试可指向本地假上游）。
     pub github: github::Config,
+    /// AI 代理配置（默认指向真实 DeepSeek，测试可指向本地假上游）。
+    pub ai: ai::Config,
 }
 
 struct Context {
     /// 本服务期望的 `Host` 头：`127.0.0.1:<实际端口>`。
     host: String,
-    ready: bool,
+    api_key: Option<String>,
     test_routes: bool,
     on_focus: Arc<dyn Fn() + Send + Sync>,
     github: github::Github,
+    ai: ai::Ai,
 }
 
 /// 运行中的内置服务；析构时停止接收循环并释放监听端口。
@@ -116,10 +122,11 @@ pub fn serve(listener: TcpListener, options: Options) -> RunningServer {
     );
     let context = Arc::new(Context {
         host: format!("127.0.0.1:{port}"),
-        ready: options.ready,
+        api_key: options.api_key.filter(|key| !key.is_empty()),
         test_routes: options.test_routes,
         on_focus: options.on_focus,
         github: github::Github::new(options.github),
+        ai: ai::Ai::new(options.ai),
     });
     let accept_server = Arc::clone(&server);
     let thread = thread::spawn(move || loop {
@@ -172,9 +179,10 @@ fn handle(request: Request, context: &Context) {
 
     match path {
         "/status" => {
-            let body = format!(r#"{{"ready":{}}}"#, context.ready);
+            let body = format!(r#"{{"ready":{}}}"#, context.api_key.is_some());
             respond_json(request, 200, &body);
         }
+        "/ai" => handle_ai(request, context),
         "/focus" => {
             if request.method() != &Method::Post {
                 return respond_json(request, 404, "{}");
@@ -236,6 +244,14 @@ fn respond_json(request: Request, status: u16, body: &str) {
 
 /// 非 GitHub 状态错误的统一中文提示（上游 server.mjs 兜底文案）。
 const GENERIC_ERROR: &str = "网络请求失败，请稍后再试";
+/// 未填密钥时的提示（上游 `/ai` 401 文案）。
+const MISSING_KEY_ERROR: &str = "请先在设置中填写 API Key";
+/// `/ai` 请求体上限（字节；与上游 35000 一致，超限返回 413）。
+const AI_MAX_BODY: usize = 35_000;
+
+fn generic_error_body() -> String {
+    serde_json::json!({ "error": GENERIC_ERROR }).to_string()
+}
 
 /// GitHub 路由响应：成功 200 返回 JSON 正文；失败统一 502，GitHub 状态错误保留上游中文提示。
 fn respond_github(request: Request, result: Result<String, github::Error>) {
@@ -245,11 +261,89 @@ fn respond_github(request: Request, result: Result<String, github::Error>) {
             502,
             serde_json::json!({ "error": format!("GitHub 暂时无法返回数据（{status}）") }).to_string(),
         ),
-        Err(github::Error::Other(_)) => {
-            (502, serde_json::json!({ "error": GENERIC_ERROR }).to_string())
-        }
+        Err(github::Error::Other(_)) => (502, generic_error_body()),
     };
     respond_json(request, status, &body);
+}
+
+/// `/ai`：校验方法与同源头后转发到 DeepSeek。
+///
+/// 规则与上游 `server.mjs` 对齐：非 POST / `Origin` 非本应用 origin /
+/// `Content-Type` 非 `application/json` → 403；请求体超过 35000 字节 → 413；
+/// 密钥取请求体 `key`，否则环境变量 `DEEPSEEK_API_KEY`，皆无 → 401；
+/// 上游非 2xx 原状态码返回中文错误；其余失败统一 502。
+fn handle_ai(mut request: Request, context: &Context) {
+    let expected_origin = format!("http://{}", context.host);
+    let origin = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Origin"))
+        .map(|header| header.value.as_str().to_string());
+    let content_type = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Content-Type"))
+        .map(|header| header.value.as_str().to_string());
+    if request.method() != &Method::Post
+        || origin.as_deref() != Some(expected_origin.as_str())
+        || content_type.as_deref() != Some("application/json")
+    {
+        return respond_json(request, 403, "{}");
+    }
+
+    // 只读到上限 + 1 字节即可判定 413，不为超限请求分配大缓冲。
+    let mut body = Vec::new();
+    if request
+        .as_reader()
+        .take((AI_MAX_BODY + 1) as u64)
+        .read_to_end(&mut body)
+        .is_err()
+    {
+        return respond_json(request, 502, &generic_error_body());
+    }
+    if body.len() > AI_MAX_BODY {
+        return respond_json(request, 413, "{}");
+    }
+
+    // 请求体不是 JSON（或为 null）时与上游 JSON.parse/解构抛错一致：502。
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return respond_json(request, 502, &generic_error_body());
+    };
+    if parsed.is_null() {
+        return respond_json(request, 502, &generic_error_body());
+    }
+    let messages = parsed.get("messages").cloned();
+    let key = parsed
+        .get("key")
+        .and_then(body_key)
+        .or_else(|| context.api_key.clone());
+    let Some(key) = key else {
+        let body = serde_json::json!({ "error": MISSING_KEY_ERROR }).to_string();
+        return respond_json(request, 401, &body);
+    };
+    match context.ai.complete(messages, &key) {
+        Ok(body) => respond_json(request, 200, &body),
+        Err(ai::Error::Status(status)) => {
+            let body = serde_json::json!({
+                "error": format!("DeepSeek 请求失败（{status}），请检查密钥、余额或网络")
+            })
+            .to_string();
+            respond_json(request, status, &body);
+        }
+        Err(ai::Error::Other(_)) => respond_json(request, 502, &generic_error_body()),
+    }
+}
+
+/// 请求体 `key` 的 JavaScript 真值转字符串；空串/缺失/假值返回 `None`（回退环境变量）。
+fn body_key(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(text) if !text.is_empty() => Some(text.clone()),
+        serde_json::Value::Number(number) if number.as_f64().is_some_and(|n| n != 0.0) => {
+            Some(number.to_string())
+        }
+        serde_json::Value::Bool(true) => Some("true".to_string()),
+        _ => None,
+    }
 }
 
 fn header(name: &str, value: &str) -> Header {

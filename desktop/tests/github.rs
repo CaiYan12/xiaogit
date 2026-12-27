@@ -9,6 +9,10 @@ mod server;
 mod github;
 
 #[allow(dead_code)]
+#[path = "../src/ai.rs"]
+mod ai;
+
+#[allow(dead_code)]
 #[path = "../src/version.rs"]
 mod version;
 
@@ -24,10 +28,11 @@ use common::{header_value, request, start};
 
 fn start_with(config: github::Config) -> (server::RunningServer, u16) {
     start(Options {
-        ready: false,
+        api_key: None,
         test_routes: false,
         on_focus: Arc::new(|| {}),
         github: config,
+        ai: Default::default(),
     })
 }
 
