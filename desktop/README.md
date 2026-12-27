@@ -1,12 +1,45 @@
 # 小Git书桌面版
 
 Rust（tao + wry + 内置本地服务）桌面版：单 exe，前端与本地服务源码在仓库根目录。设计见
-`docs/superpowers/specs/2026-12-27-xiaogit-desktop-design.md`。
+`docs/superpowers/specs/2026-12-27-xiaogit-desktop-design.md`，上游 JS → Rust 行为对照见
+[`PARITY.md`](PARITY.md)，同步上游流程见 `docs/agents/sync-upstream.md`。
+
+## 运行
+
+双击 `desktop\dist\xiaogit-desktop.exe`（或 GitHub Release 下载的 `xiaogit-desktop-v<版本>.exe`）。
+窗口加载 `http://127.0.0.1:17518/`，关闭窗口（含 Alt+F4）进程即退出；应用已在运行时再次启动会还原并聚焦已有窗口。
+exe 可放在任意位置，不依赖 Node.js 或仓库目录（仅依赖系统自带的 WebView2）。
+
+命令行开关：
+
+- `--serve` — 只运行内置服务、不创建窗口（配合 `XIAOGIT_PORT`，供对照测试/调试）。
+- `--version` — 打印显示版本（如 `1.1.2` 或 `1.1.2.1`）。
+- `--license` — 打印内嵌的 lucide ISC 许可全文。
+- 上游的 `--stdin-key` 未实现（设计非目标）；密钥请用设置页或 `DEEPSEEK_API_KEY` 环境变量。
+
+## 数据目录
+
+- `%LOCALAPPDATA%\xiaogit-desktop\webview\` — WebView2 用户数据（localStorage `xgit`、IndexedDB
+  `xgit-activity`、会话），与 Chrome/Edge 完全隔离；应用 origin 固定为 `http://127.0.0.1:17518`。
+- `%LOCALAPPDATA%\xiaogit-desktop\window.json` — 窗口位置、大小与最大化状态；文件缺失、损坏或窗口在屏幕外时回退到默认居中。
+- 删除整个 `%LOCALAPPDATA%\xiaogit-desktop` 即清空应用数据与窗口几何（等价于重置）。
+- 应用不写注册表、不写 exe 所在目录（构建缓存另在 `%LOCALAPPDATA%\xiaogit-desktop\cargo-target`）。
+
+## 环境变量
+
+| 变量 | 作用 | 默认 |
+| --- | --- | --- |
+| `DEEPSEEK_API_KEY` | 启动时读取的密钥兜底（仅内存、不落盘）；非空时 `/status` 返回 `ready:true`，且 `/ai` 在请求体未带 `key` 时使用它 | 未设置 |
+| `XIAOGIT_PORT` | 覆盖内置服务端口（仅测试/调试；正式数据按 `17518` 的 origin 保存，换端口看不到旧数据） | `17518` |
+| `XIAOGIT_DEVTOOLS` | release 构建设为 `1` 时启用 WebView2 DevTools（debug 构建默认启用） | 未设置 |
+| `XIAOGIT_TEST_ROUTES` | 设为 `1` 时启用测试慢路由 `/__slow`（`?ms=` 毫秒，默认 2000、上限 5000）；正常使用不要设置 | 未设置 |
 
 ## 构建
 
-要求：Rust 工具链（MSVC，`x86_64-pc-windows-msvc`）。Node 仅用于可选的前端依赖 `lucide`
-（`npm ci` 后嵌入 `node_modules/lucide`）；未安装时回退到仓库内的 `desktop/vendor/lucide.min.js`。
+要求：Rust 工具链（MSVC，`x86_64-pc-windows-msvc`）与 Windows SDK（`rc.exe`）。Node 用于可选的
+lucide 安装副本（`npm ci` 后嵌入 `node_modules/lucide`；未安装时构建回退到仓库内的
+`desktop/vendor/lucide.min.js`），以及运行测试（`cargo test` 中的注入脚本测试调用 Node）和对照测试。
+干净克隆的推荐顺序：`npm ci` → `build.ps1` → `cargo test` → `parity-check.mjs`。
 
 ```powershell
 powershell -File desktop\tools\build.ps1
@@ -43,7 +76,7 @@ node desktop\tools\parity-check.mjs
 ```
 
 逐项输出 `PASS` / `DIFF`（差异含状态码、响应头、响应体摘要），末尾给出汇总；退出码 `0` 全部一致，
-`1` 存在差异，`2` 环境或启动失败。同步上游后必须运行一次。
+`1` 存在差异，`2` 环境或启动失败。同步上游后必须运行一次；用例与上游规则的逐项对应见 [`PARITY.md`](PARITY.md)。
 
 ## 手动验收清单（smoke）
 
@@ -92,6 +125,18 @@ node desktop\tools\parity-check.mjs
 - [ ] **无密钥状态**：未设置 `DEEPSEEK_API_KEY` 时 `http://127.0.0.1:17518/status` 返回 `{"ready":false}`；设置页「模型连接」显示「可使用下方密钥」，不填密钥点「保存并测试连接」提示「请先在设置中填写 API Key」且不崩溃。
 - [ ] **有密钥状态**（可选）：设置 `DEEPSEEK_API_KEY` 启动后 `/status` 返回 `{"ready":true}`，设置页显示「本地服务已配置密钥」；填写有效密钥（或使用环境变量）点「保存并测试连接」提示「连接成功」。
 
+## 故障排查
+
+- **启动弹出「无法监听 127.0.0.1:17518（端口已被其他程序占用）」**：应用不会改端口。先确认是否已有小Git书实例在运行；否则用 `netstat -ano | findstr 17518` 找到占用进程并关闭后重试。
+- **页面空白 / 显示异常 / 数据想重置**：关闭应用后删除 `%LOCALAPPDATA%\xiaogit-desktop` 再启动；需要看控制台时用 `$env:XIAOGIT_DEVTOOLS='1'; .\desktop\dist\xiaogit-desktop.exe` 启动并打开 DevTools。
+- **密钥不生效**：确认 `DEEPSEEK_API_KEY` 在启动进程前设置且非空，访问 `http://127.0.0.1:17518/status` 应返回 `{"ready":true}`；环境变量只在启动时读取，修改后需重启应用。
+- **外链没有用系统浏览器打开 / 复制失败**：确认默认浏览器为 Chrome 或 Edge；外链由外壳交给 `ShellExecuteW`，剪贴板读与连续自动下载已由权限回调放行。
+- **改了 `public/*` 或 `desktop/src/*` 后行为没变**：前端资源编译期嵌入，必须重新运行 `powershell -File desktop\tools\build.ps1`。
+- **构建报错找不到链接器 / `rc.exe`**：安装 MSVC Build Tools 与 Windows SDK；编译缓存在 `%LOCALAPPDATA%\xiaogit-desktop\cargo-target`，可整体删除后重试（仓库内不会产生 `target/`）。
+- **对照测试提示缺少 lucide**：在仓库根运行 `npm ci`；提示 5178 被占用：关闭 `npm start` 或其它占用 5178 的进程。
+- **`release.ps1` 报版本不一致**：改完 `desktop/version.json` 后先重新运行 `build.ps1`；脚本会校验 exe 的 `--version` 与 Windows 文件版本。
+- **`--version` / `--license` 在终端看不到输出**：exe 是 GUI 子系统程序，从终端运行时会附着父控制台；在 PowerShell 中可用 `.\desktop\dist\xiaogit-desktop.exe --version | Out-String` 捕获输出。
+
 ## 版本号
 
 `desktop/version.json` 是唯一版本来源，不改根 `package.json`：
@@ -128,4 +173,4 @@ node desktop\tools\parity-check.mjs
    gh release create v<显示版本> -R CaiYan12/xiaogit "desktop\dist\xiaogit-desktop-v<显示版本>.exe" --title "v<显示版本>" --notes-file "desktop\dist\release-notes-v<显示版本>.md"
    ```
 
-`desktop\dist\` 已 gitignore，资产与笔记不入库。
+`desktop\dist\` 已 gitignore，资产与笔记不入库。同步上游时的版本更新步骤见 `docs/agents/sync-upstream.md`。
