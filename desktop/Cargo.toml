@@ -28,6 +28,10 @@ windows-sys = { version = "0.61", features = [
 serde_json = "1"
 winresource = "0.1"
 
+[dev-dependencies]
+# 集成测试解析 /data.json 用；build-dependencies 不会提供给测试目标。
+serde_json = "1"
+
 [profile.release]
 lto = "thin"
 strip = true

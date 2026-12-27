@@ -1,11 +1,14 @@
 //! Build script: reads `desktop/version.json` (the single version source),
-//! exposes it to the binary via `cargo:rustc-env`, and generates the Windows
+//! exposes it to the binary via `cargo:rustc-env`, stages the embedded frontend
+//! assets (lucide script + license) in `OUT_DIR`, and generates the Windows
 //! version resource + icon.
 
 #[path = "src/version.rs"]
 mod version;
+#[path = "src/lucide.rs"]
+mod lucide;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=version.json");
@@ -13,7 +16,36 @@ fn main() {
     println!("cargo:rerun-if-changed=icon.ico");
     println!("cargo:rerun-if-changed=icon-32.rgba");
 
+    // 嵌入前端的源文件与 lucide 两处来源：任一变更都触发重编译。
+    for path in [
+        "../public",
+        "../public/index.html",
+        "../public/app.js",
+        "../public/style.css",
+        "../public/data.json",
+        "../node_modules/lucide",
+        "../node_modules/lucide/dist/umd",
+        "../node_modules/lucide/dist/umd/lucide.min.js",
+        "../node_modules/lucide/LICENSE",
+        "vendor",
+        "vendor/lucide.min.js",
+        "vendor/LICENSE",
+    ] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo");
+    let manifest_path = Path::new(&manifest_dir);
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo"));
+
+    // 选中的 lucide 脚本与许可复制进 OUT_DIR，供 `include_bytes!` / `include_str!` 嵌入。
+    let lucide_js = lucide::js(manifest_path);
+    let lucide_license = lucide::license(manifest_path);
+    copy_asset(&lucide_js, &out_dir.join("icons.js"));
+    copy_asset(&lucide_license, &out_dir.join("lucide.LICENSE"));
+    println!("cargo:rerun-if-changed={}", lucide_js.display());
+    println!("cargo:rerun-if-changed={}", lucide_license.display());
+
     let raw = std::fs::read_to_string(Path::new(&manifest_dir).join("version.json"))
         .expect("read desktop/version.json");
     let json: serde_json::Value = serde_json::from_str(&raw).expect("parse desktop/version.json");
@@ -51,4 +83,9 @@ fn main() {
         res.set_version_info(winresource::VersionInfo::PRODUCTVERSION, packed);
         res.compile().expect("compile Windows version resource");
     }
+}
+
+fn copy_asset(from: &Path, to: &Path) {
+    std::fs::copy(from, to)
+        .unwrap_or_else(|err| panic!("copy {} -> {}: {err}", from.display(), to.display()));
 }

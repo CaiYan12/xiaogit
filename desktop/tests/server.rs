@@ -3,8 +3,13 @@
 #[path = "../src/server.rs"]
 mod server;
 
+#[allow(dead_code)]
+#[path = "../src/lucide.rs"]
+mod lucide;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -109,7 +114,7 @@ fn status_ignores_query_string() {
 }
 
 #[test]
-fn root_serves_placeholder_page() {
+fn root_serves_embedded_index_html() {
     let (_running, port) = start(options(false));
     let reply = request(port, "GET", "/", &[]);
     assert_eq!(reply.status, 200);
@@ -117,8 +122,98 @@ fn root_serves_placeholder_page() {
         reply.header("Content-Type"),
         Some("text/html; charset=utf-8")
     );
-    assert!(reply.body.contains("<h1"), "body: {}", reply.body);
-    assert!(reply.body.contains("小Git书"), "body: {}", reply.body);
+    assert_eq!(reply.header("Cache-Control"), None);
+    let expected = include_bytes!("../../public/index.html");
+    assert_eq!(reply.body.as_bytes(), expected);
+    assert!(reply.body.contains("<title>小Git书 · 发现开源好物</title>"));
+    assert!(reply.body.contains(r#"href="/style.css""#));
+    assert!(reply.body.contains(r#"src="/icons.js""#));
+    assert!(reply.body.contains(r#"src="/app.js""#));
+}
+
+#[test]
+fn static_routes_serve_embedded_upstream_files() {
+    let (_running, port) = start(options(false));
+    let cases: [(&str, &str, &[u8]); 3] = [
+        ("/app.js", "text/javascript; charset=utf-8", include_bytes!("../../public/app.js")),
+        ("/style.css", "text/css; charset=utf-8", include_bytes!("../../public/style.css")),
+        ("/data.json", "application/json; charset=utf-8", include_bytes!("../../public/data.json")),
+    ];
+    for (path, content_type, expected) in cases {
+        let reply = request(port, "GET", path, &[]);
+        assert_eq!(reply.status, 200, "{path}");
+        assert_eq!(reply.header("Content-Type"), Some(content_type), "{path}");
+        assert_eq!(reply.header("Cache-Control"), None, "{path}");
+        assert_eq!(
+            reply.header("Content-Length"),
+            Some(expected.len().to_string().as_str()),
+            "{path} should send Content-Length, not chunked encoding"
+        );
+        assert_eq!(
+            reply.body.as_bytes(),
+            expected,
+            "{path} body differs from upstream file"
+        );
+    }
+}
+
+#[test]
+fn icons_route_serves_lucide_javascript() {
+    let (_running, port) = start(options(false));
+    let reply = request(port, "GET", "/icons.js", &[]);
+    assert_eq!(reply.status, 200);
+    assert_eq!(
+        reply.header("Content-Type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert_eq!(reply.header("Cache-Control"), None);
+    assert!(reply.body.contains("lucide"), "icons.js must contain lucide");
+    assert!(reply.body.contains("createIcons"), "icons.js must expose createIcons");
+    // 与 build.rs 选中的同一来源逐字节一致（node_modules 优先，缺失时 vendor）。
+    let source = lucide::js(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let expected = std::fs::read(&source).expect("read selected lucide source");
+    assert_eq!(
+        reply.body.as_bytes(),
+        expected.as_slice(),
+        "icons.js must be an unmodified copy of {}",
+        source.display()
+    );
+}
+
+#[test]
+fn embedded_license_is_bundled() {
+    assert!(server::LUCIDE_LICENSE.contains("ISC License"));
+    assert!(server::LUCIDE_LICENSE.contains("Lucide Icons"));
+}
+
+#[test]
+fn embedded_data_has_24_featured_projects() {
+    let (_running, port) = start(options(false));
+    let reply = request(port, "GET", "/data.json", &[]);
+    assert_eq!(reply.status, 200);
+    let projects: Vec<serde_json::Value> = serde_json::from_str(&reply.body).expect("valid JSON array");
+    assert_eq!(projects.len(), 24);
+    for project in &projects {
+        assert!(project["id"].as_str().is_some_and(|id| id.contains('/')));
+        assert!(project["cat"].as_str().is_some());
+    }
+}
+
+#[test]
+fn static_routes_ignore_query_string() {
+    let (_running, port) = start(options(false));
+    for path in ["/?v=1", "/style.css?v=2", "/data.json?t=3", "/icons.js?x=1", "/app.js?y=2"] {
+        let reply = request(port, "GET", path, &[]);
+        assert_eq!(reply.status, 200, "{path}");
+    }
+}
+
+#[test]
+fn static_routes_enforce_host_check() {
+    let (_running, port) = start(options(false));
+    let reply = request(port, "GET", "/", &[("Host", "evil.example")]);
+    assert_eq!(reply.status, 403);
+    assert_eq!(reply.body, "{}");
 }
 
 #[test]

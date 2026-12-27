@@ -1,7 +1,8 @@
 //! 内置服务：在独立线程中运行 `tiny_http`，只监听回环地址 `127.0.0.1`。
 //!
-//! 桌面版 02（#3）实现服务骨架、通用同源校验、`/status`、`/focus` 与占位首页；
-//! 嵌入前端静态资源、GitHub 与 AI 路由由后续票接入。
+//! 桌面版 02（#3）实现服务骨架、通用同源校验、`/status`、`/focus`；
+//! 桌面版 03（#4）在编译期嵌入上游前端并按上游路由提供静态资源；
+//! GitHub 与 AI 路由由后续票接入。
 
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
@@ -17,14 +18,27 @@ pub const DEFAULT_PORT: u16 = 17518;
 /// 端口覆盖环境变量。
 pub const PORT_ENV: &str = "XIAOGIT_PORT";
 
-/// 占位首页；桌面版 03（#4）改为嵌入真实前端资源。
-pub const PLACEHOLDER_HTML: &str = r#"<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>小Git书</title></head>
-<body style="margin:0;background:#f5f5f7;font-family:'Segoe UI',system-ui,sans-serif">
-<h1 style="margin:24px">小Git书</h1>
-</body>
-</html>"#;
+/// 编译期嵌入的上游前端资源（`public/` 一字节不改；修改后重新构建即更新）。
+const INDEX_HTML: &[u8] = include_bytes!("../../public/index.html");
+const APP_JS: &[u8] = include_bytes!("../../public/app.js");
+const STYLE_CSS: &[u8] = include_bytes!("../../public/style.css");
+const DATA_JSON: &[u8] = include_bytes!("../../public/data.json");
+/// lucide 脚本由 `build.rs` 选定（node_modules 优先，缺失时 vendor 回退）并复制到 `OUT_DIR`。
+const ICONS_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icons.js"));
+/// 随包分发的 lucide ISC 许可全文（嵌入二进制）。
+pub const LUCIDE_LICENSE: &str = include_str!(concat!(env!("OUT_DIR"), "/lucide.LICENSE"));
+
+/// 静态资源路由表；`Content-Type` 与上游 `server.mjs` 一致（含 `; charset=utf-8`）。
+fn static_asset(path: &str) -> Option<(&'static [u8], &'static str)> {
+    match path {
+        "/" => Some((INDEX_HTML, "text/html; charset=utf-8")),
+        "/app.js" => Some((APP_JS, "text/javascript; charset=utf-8")),
+        "/style.css" => Some((STYLE_CSS, "text/css; charset=utf-8")),
+        "/data.json" => Some((DATA_JSON, "application/json; charset=utf-8")),
+        "/icons.js" => Some((ICONS_JS, "text/javascript; charset=utf-8")),
+        _ => None,
+    }
+}
 
 /// 端口配置：有效（1..=65535）的 `XIAOGIT_PORT` 优先，否则使用固定端口。
 pub fn parse_port(value: Option<&str>) -> u16 {
@@ -140,12 +154,17 @@ fn handle(request: Request, context: &Context) {
         None => (url, ""),
     };
 
+    // 静态资源：路径匹配与上游一致（忽略查询串），不设 Cache-Control。
+    if let Some((body, content_type)) = static_asset(path) {
+        // 始终带 Content-Length（tiny_http 默认超过 32KB 改用 chunked，与上游不符）。
+        let response = Response::from_data(body.to_vec())
+            .with_chunked_threshold(usize::MAX)
+            .with_header(header("Content-Type", content_type));
+        let _ = request.respond(response);
+        return;
+    }
+
     match path {
-        "/" => {
-            let response = Response::from_data(PLACEHOLDER_HTML.as_bytes().to_vec())
-                .with_header(header("Content-Type", "text/html; charset=utf-8"));
-            let _ = request.respond(response);
-        }
         "/status" => {
             let body = format!(r#"{{"ready":{}}}"#, context.ready);
             respond_json(request, 200, &body);

@@ -21,13 +21,25 @@ enum UserEvent {
 }
 
 fn main() {
-    if std::env::args().skip(1).any(|arg| arg == "--version") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--version") {
         print_version();
+        return;
+    }
+    // 随包分发的第三方许可：lucide（ISC）全文嵌入二进制，可用 `--license` 查看。
+    if args.iter().any(|arg| arg == "--license") {
+        print_license();
         return;
     }
     if let Err(err) = run() {
         fatal(&format!("小Git书启动失败：{err}"));
     }
+}
+
+fn print_license() {
+    #[cfg(windows)]
+    attach_parent_console();
+    print!("{}", server::LUCIDE_LICENSE);
 }
 
 fn print_version() {
