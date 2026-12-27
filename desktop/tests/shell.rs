@@ -10,7 +10,10 @@ const ORIGIN: &str = "http://127.0.0.1:17518";
 
 #[test]
 fn allows_app_origin_root() {
-    assert_eq!(shell::classify_navigation("http://127.0.0.1:17518/", ORIGIN), NavAction::Allow);
+    assert_eq!(
+        shell::classify_navigation("http://127.0.0.1:17518/", ORIGIN),
+        NavAction::Allow
+    );
 }
 
 #[test]
@@ -21,7 +24,11 @@ fn allows_app_origin_path_query_and_fragment() {
         "http://127.0.0.1:17518/#section",
         "http://127.0.0.1:17518",
     ] {
-        assert_eq!(shell::classify_navigation(url, ORIGIN), NavAction::Allow, "{url}");
+        assert_eq!(
+            shell::classify_navigation(url, ORIGIN),
+            NavAction::Allow,
+            "{url}"
+        );
     }
 }
 
@@ -73,14 +80,24 @@ fn denies_non_http_schemes() {
         "ms-settings:privacy",
         "chrome://settings",
     ] {
-        assert_eq!(shell::classify_navigation(url, ORIGIN), NavAction::Deny, "{url}");
+        assert_eq!(
+            shell::classify_navigation(url, ORIGIN),
+            NavAction::Deny,
+            "{url}"
+        );
     }
 }
 
 #[test]
 fn denies_unparseable_urls() {
-    assert_eq!(shell::classify_navigation("not a url", ORIGIN), NavAction::Deny);
-    assert_eq!(shell::classify_navigation("http://127.0.0.1:17518.evil.com/", ORIGIN), NavAction::Deny);
+    assert_eq!(
+        shell::classify_navigation("not a url", ORIGIN),
+        NavAction::Deny
+    );
+    assert_eq!(
+        shell::classify_navigation("http://127.0.0.1:17518.evil.com/", ORIGIN),
+        NavAction::Deny
+    );
     assert_eq!(shell::classify_navigation("", ORIGIN), NavAction::Deny);
 }
 
@@ -129,5 +146,29 @@ fn permission_handler_allows_clipboard_read_and_repeated_downloads() {
     assert_eq!(
         shell::permission_response(PermissionKind::Geolocation),
         PermissionResponse::Default
+    );
+}
+
+#[test]
+fn no_existing_instance_starts_without_waking() {
+    assert_eq!(
+        shell::existing_instance_outcome(false, || panic!("must not wake")),
+        shell::InstanceOutcome::Start
+    );
+}
+
+#[test]
+fn existing_instance_wakes_and_exits() {
+    assert_eq!(
+        shell::existing_instance_outcome(true, || true),
+        shell::InstanceOutcome::Focused
+    );
+}
+
+#[test]
+fn existing_instance_without_wake_still_exits() {
+    assert_eq!(
+        shell::existing_instance_outcome(true, || false),
+        shell::InstanceOutcome::Unreachable
     );
 }

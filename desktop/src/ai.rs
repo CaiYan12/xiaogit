@@ -31,16 +31,10 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let revision: u32 = env!("XIAOGIT_REVISION")
-            .parse()
-            .expect("build.rs sets XIAOGIT_REVISION to a number");
         Self {
             base_url: DEFAULT_BASE_URL.to_string(),
             timeout: TIMEOUT,
-            user_agent: format!(
-                "xiaogit-desktop/{}",
-                crate::version::display_version(env!("XIAOGIT_UPSTREAM_VERSION"), revision)
-            ),
+            user_agent: crate::http::default_user_agent(),
         }
     }
 }
@@ -62,21 +56,10 @@ pub struct Ai {
 
 impl Ai {
     pub fn new(config: Config) -> Self {
-        // Windows 上 native-tls 即系统 SChannel；根证书使用系统证书库（非 Mozilla 内置根）。
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::NativeTls)
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
-        let agent_config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .timeout_global(Some(config.timeout))
-            .user_agent(config.user_agent)
-            .accept("*/*")
-            .build();
+        let agent = crate::http::agent(config.timeout, config.user_agent);
         Self {
             base_url: config.base_url.trim_end_matches('/').to_string(),
-            agent: agent_config.into(),
+            agent,
         }
     }
 
@@ -89,8 +72,7 @@ impl Ai {
             messages,
             max_tokens: MAX_TOKENS,
         };
-        let body = serde_json::to_string(&payload)
-            .map_err(|err| Error::Other(err.to_string()))?;
+        let body = serde_json::to_string(&payload).map_err(|err| Error::Other(err.to_string()))?;
         let url = format!("{}/chat/completions", self.base_url);
         let mut response = self
             .agent

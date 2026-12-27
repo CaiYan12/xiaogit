@@ -43,14 +43,19 @@ pub fn request_body(
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     let mut raw = format!("{method} {path} HTTP/1.1\r\n");
-    if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("Host")) {
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("Host"))
+    {
         raw.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
     }
     for (name, value) in headers {
         raw.push_str(&format!("{name}: {value}\r\n"));
     }
     if (method == "POST" || !body.is_empty())
-        && !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
     {
         raw.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }

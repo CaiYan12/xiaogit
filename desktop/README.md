@@ -75,8 +75,9 @@ node desktop\tools\parity-check.mjs
 # 可选：--exe <path> 指定可执行文件；--rust-port <n> 指定 Rust 端口（默认自动选空闲端口）
 ```
 
-逐项输出 `PASS` / `DIFF`（差异含状态码、响应头、响应体摘要），末尾给出汇总；退出码 `0` 全部一致，
-`1` 存在差异，`2` 环境或启动失败。同步上游后必须运行一次；用例与上游规则的逐项对应见 [`PARITY.md`](PARITY.md)。
+逐项输出 `PASS` / `DIFF` / `UNVERIFIED`（差异含状态码、响应头、响应体摘要），末尾给出汇总；退出码 `0` 全部一致，
+`1` 存在差异，`2` 环境或启动失败或正常路径未验证。走真实网络的正常用例（`/search`、`/images` 的配图）要求两端都返回 200；
+两端返回相同的非 200 且正文一致（如 GitHub 不可达 → 502）时记为 `UNVERIFIED`，不计为 `PASS`。同步上游后必须运行一次；用例与上游规则的逐项对应见 [`PARITY.md`](PARITY.md)。
 
 ## 手动验收清单（smoke）
 
@@ -132,7 +133,7 @@ node desktop\tools\parity-check.mjs
 - **密钥不生效**：确认 `DEEPSEEK_API_KEY` 在启动进程前设置且非空，访问 `http://127.0.0.1:17518/status` 应返回 `{"ready":true}`；环境变量只在启动时读取，修改后需重启应用。
 - **外链没有用系统浏览器打开 / 复制失败**：确认默认浏览器为 Chrome 或 Edge；外链由外壳交给 `ShellExecuteW`，剪贴板读与连续自动下载已由权限回调放行。
 - **改了 `public/*` 或 `desktop/src/*` 后行为没变**：前端资源编译期嵌入，必须重新运行 `powershell -File desktop\tools\build.ps1`。
-- **构建报错找不到链接器 / `rc.exe`**：安装 MSVC Build Tools 与 Windows SDK；编译缓存在 `%LOCALAPPDATA%\xiaogit-desktop\cargo-target`，可整体删除后重试。按本文命令（`build.ps1` 或设置 `CARGO_TARGET_DIR`）执行时仓库内不会产生 `target/`；直接裸跑 `cargo` 会在 `desktop/target` 生成目录（未 gitignore）。
+- **构建报错找不到链接器 / `rc.exe`**：安装 MSVC Build Tools 与 Windows SDK；编译缓存在 `%LOCALAPPDATA%\xiaogit-desktop\cargo-target`，可整体删除后重试。按本文命令（`build.ps1` 或设置 `CARGO_TARGET_DIR`）执行时仓库内不会产生 `target/`；直接裸跑 `cargo` 会在 `desktop/target` 生成目录（已在 `desktop/.gitignore` 忽略，但建议删掉）。
 - **对照测试提示缺少 lucide**：在仓库根运行 `npm ci`；提示 5178 被占用：关闭 `npm start` 或其它占用 5178 的进程。
 - **`release.ps1` 报版本不一致**：改完 `desktop/version.json` 后先重新运行 `build.ps1`；脚本会校验 exe 的 `--version` 与 Windows 文件版本。
 - **`--version` / `--license` 在终端看不到输出**：exe 是 GUI 子系统程序，从终端运行时会附着父控制台；在 PowerShell 中可用 `.\desktop\dist\xiaogit-desktop.exe --version | Out-String` 捕获输出。

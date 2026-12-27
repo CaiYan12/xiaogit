@@ -86,7 +86,8 @@ fn load_tolerates_utf8_bom() {
 }
 
 #[test]
-fn load_returns_none_for_incomplete_json() {    let root = temp_dir("incomplete");
+fn load_returns_none_for_incomplete_json() {
+    let root = temp_dir("incomplete");
     std::fs::create_dir_all(&root).unwrap();
     let path = window_state::window_state_path(&root);
     std::fs::write(&path, br#"{"x":10,"y":20}"#).unwrap();
@@ -112,46 +113,70 @@ fn save_writes_utf8_json_with_expected_fields() {
 #[test]
 fn is_reachable_accepts_window_on_primary_monitor() {
     let monitors = [monitor(0, 0, 1920, 1080)];
-    assert!(window_state::is_reachable(&geom(100, 100, 1280, 860), &monitors));
+    assert!(window_state::is_reachable(
+        &geom(100, 100, 1280, 860),
+        &monitors
+    ));
 }
 
 #[test]
 fn is_reachable_accepts_window_on_secondary_monitor_with_negative_coords() {
     let monitors = [monitor(0, 0, 1920, 1080), monitor(-1920, 0, 1920, 1080)];
-    assert!(window_state::is_reachable(&geom(-1800, 50, 1280, 860), &monitors));
+    assert!(window_state::is_reachable(
+        &geom(-1800, 50, 1280, 860),
+        &monitors
+    ));
 }
 
 #[test]
 fn is_reachable_accepts_window_on_monitor_below_primary() {
     let monitors = [monitor(0, 0, 1920, 1080), monitor(0, 1080, 1920, 1080)];
-    assert!(window_state::is_reachable(&geom(200, 1200, 1280, 860), &monitors));
+    assert!(window_state::is_reachable(
+        &geom(200, 1200, 1280, 860),
+        &monitors
+    ));
 }
 
 #[test]
 fn is_reachable_rejects_window_off_all_monitors() {
     let monitors = [monitor(0, 0, 1920, 1080)];
-    assert!(!window_state::is_reachable(&geom(4000, 100, 1280, 860), &monitors));
+    assert!(!window_state::is_reachable(
+        &geom(4000, 100, 1280, 860),
+        &monitors
+    ));
 }
 
 #[test]
 fn is_reachable_rejects_window_from_unplugged_secondary_monitor() {
     let monitors = [monitor(0, 0, 1920, 1080)];
-    assert!(!window_state::is_reachable(&geom(-1800, 50, 1280, 860), &monitors));
+    assert!(!window_state::is_reachable(
+        &geom(-1800, 50, 1280, 860),
+        &monitors
+    ));
 }
 
 #[test]
 fn is_reachable_rejects_tiny_sliver_overlap() {
     let monitors = [monitor(0, 0, 1920, 1080)];
     // 仅左侧 20px 落在屏幕内，标题栏无法抓取。
-    assert!(!window_state::is_reachable(&geom(1900, 100, 1280, 860), &monitors));
+    assert!(!window_state::is_reachable(
+        &geom(1900, 100, 1280, 860),
+        &monitors
+    ));
     // 仅底部 10px 落在屏幕内。
-    assert!(!window_state::is_reachable(&geom(100, 1070, 1280, 860), &monitors));
+    assert!(!window_state::is_reachable(
+        &geom(100, 1070, 1280, 860),
+        &monitors
+    ));
 }
 
 #[test]
 fn is_reachable_accepts_partially_visible_window_with_grabbable_area() {
     let monitors = [monitor(0, 0, 1920, 1080)];
-    assert!(window_state::is_reachable(&geom(1700, 100, 1280, 860), &monitors));
+    assert!(window_state::is_reachable(
+        &geom(1700, 100, 1280, 860),
+        &monitors
+    ));
 }
 
 #[test]
@@ -165,7 +190,10 @@ fn restore_clamps_size_to_minimum() {
 #[test]
 fn restore_rejects_offscreen_geometry() {
     let monitors = [monitor(0, 0, 1920, 1080)];
-    assert_eq!(window_state::restore(geom(5000, 5000, 1280, 860), &monitors), None);
+    assert_eq!(
+        window_state::restore(geom(5000, 5000, 1280, 860), &monitors),
+        None
+    );
 }
 
 #[test]
@@ -210,7 +238,10 @@ fn app_data_dir_uses_localappdata() {
 #[test]
 fn app_data_dir_falls_back_when_localappdata_missing() {
     let dir = window_state::app_data_dir_from(None);
-    assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some("xiaogit-desktop"));
+    assert_eq!(
+        dir.file_name().and_then(|n| n.to_str()),
+        Some("xiaogit-desktop")
+    );
 }
 
 #[test]

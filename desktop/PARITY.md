@@ -53,7 +53,7 @@
 | 上游非 2xx → 原状态码 `{"error":"DeepSeek 请求失败（<status>），请检查密钥、余额或网络"}` | `ai::Error::Status(status)` → `handle_ai` 返回同状态码同文案 |
 | 成功 → `{ text: choices[0].message.content, model, tokens: usage.total_tokens, reasoning: !!choices[0].message.reasoning_content }` | `ai.rs::AiResponse` + `truthy`；缺 `choices[0].message` 或 `usage.total_tokens` → 502；`text` / `model` 缺失按 `JSON.stringify` 语义省略 |
 | 网络 / 超时 / 解析错误 → 502 generic | `ai::Error::Other` → 502 generic |
-| 请求头：`Content-Type`、`Authorization`（其余为 Node fetch 默认） | `ai.rs::Ai::new`（`ureq` + 系统 SChannel / 平台根证书），另带 `User-Agent: xiaogit-desktop/<显示版本>`、`Accept: */*` | 
+| 请求头：`Content-Type`、`Authorization`（其余为 Node fetch 默认） | `ai.rs::Ai::new`（`ureq` + 系统 SChannel / 平台根证书），另带 `User-Agent: xiaogit-desktop/<显示版本>`、`Accept: */*` |
 
 ## 2. `github.mjs`
 

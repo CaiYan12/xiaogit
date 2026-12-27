@@ -25,13 +25,19 @@
   var host = null;
   var bar = null;
   var label = null;
-  var showingProgress = false;
-  var startedAt = 0;
-  var finishTimer = null;
+  // 进行中或等待最短显示时间的导出：id -> { startedAt, done, timer }。
+  // 每次导出独立计时，连续或交叠导出互不覆盖。
+  var pending = new Map();
+  // 本批（尚未全部结束的导出）里是否有失败：失败优先于成功提示，避免失败反馈被后来的成功盖掉。
+  var batchFailed = false;
   var hideTimer = null;
 
   function now() {
     return Date.now();
+  }
+
+  function normalizeId(id) {
+    return typeof id === "number" || typeof id === "string" ? id : 0;
   }
 
   function ensureHost() {
@@ -68,13 +74,6 @@
     (document.body || document.documentElement).appendChild(host);
   }
 
-  function clearFinish() {
-    if (finishTimer !== null) {
-      clearTimeout(finishTimer);
-      finishTimer = null;
-    }
-  }
-
   function clearHide() {
     if (hideTimer !== null) {
       clearTimeout(hideTimer);
@@ -83,27 +82,22 @@
   }
 
   function showProgress() {
-    clearFinish();
     clearHide();
     ensureHost();
     host.style.display = "block";
     bar.style.display = "block";
     label.style.display = "none";
     label.textContent = "";
-    showingProgress = true;
-    startedAt = now();
   }
 
-  function finish(ok, path) {
-    finishTimer = null;
-    showingProgress = false;
+  function showToast(done) {
     ensureHost();
     bar.style.display = "none";
     label.style.display = "block";
-    if (ok) {
-      label.textContent = path ? "已保存到 " + path : "已保存";
-    } else {
+    if (!done.ok) {
       label.textContent = "导出失败";
+    } else {
+      label.textContent = done.text ? "已保存到 " + done.text : "已保存";
     }
     host.style.display = "block";
     clearHide();
@@ -113,22 +107,53 @@
     }, TOAST_MS);
   }
 
-  function downloadStart() {
-    // 事件乱序（完成先到）时保留待显示的导出提示，别把计时器清掉。
-    if (finishTimer !== null) return;
+  function clearEntryTimer(entry) {
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+  }
+
+  function complete(id) {
+    var entry = pending.get(id);
+    if (!entry) return;
+    pending.delete(id);
+    // 还有别的导出在进行：保持进度条，不让先完成的提示盖住它；等最后一个完成再提示。
+    if (pending.size > 0) return;
+    var failed = batchFailed;
+    batchFailed = false;
+    showToast(failed ? { ok: false, text: "" } : entry.done || { ok: false, text: "" });
+  }
+
+  function downloadStart(id) {
+    var key = normalizeId(id);
+    // 重复的开始事件，或完成先到（事件乱序）：保留已登记的计时。
+    if (pending.has(key)) return;
+    if (pending.size === 0) batchFailed = false;
+    pending.set(key, { startedAt: now(), done: null, timer: null });
     showProgress();
   }
 
-  function downloadDone(ok, path) {
-    if (!showingProgress) showProgress();
-    clearFinish();
-    var text = typeof path === "string" ? path : "";
-    var remaining = Math.max(0, MIN_PROGRESS_MS - (now() - startedAt));
+  function downloadDone(id, ok, path) {
+    var key = normalizeId(id);
+    var entry = pending.get(key);
+    if (!entry) {
+      // 完成先到（事件乱序）或缺少 start：从完成时刻起算最短显示时间。
+      if (pending.size === 0) batchFailed = false;
+      entry = { startedAt: now(), done: null, timer: null };
+      pending.set(key, entry);
+      showProgress();
+    }
+    entry.done = { ok: !!ok, text: typeof path === "string" ? path : "" };
+    if (!entry.done.ok) batchFailed = true;
+    clearEntryTimer(entry);
+    var remaining = Math.max(0, MIN_PROGRESS_MS - (now() - entry.startedAt));
     if (remaining === 0) {
-      finish(!!ok, text);
+      complete(key);
     } else {
-      finishTimer = setTimeout(function () {
-        finish(!!ok, text);
+      entry.timer = setTimeout(function () {
+        entry.timer = null;
+        complete(key);
       }, remaining);
     }
   }

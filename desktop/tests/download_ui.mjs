@@ -215,7 +215,7 @@ test("exposes namespace and stays invisible until a download starts", () => {
 
 test("downloadStart shows a shadow-DOM progress bar without touching page nodes", () => {
   const env = makeEnv();
-  env.sandbox.__xiaogitDesktop.downloadStart();
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
   const host = env.overlay();
   assert.ok(host, "overlay host appended");
   assert.equal(host.id, "");
@@ -231,9 +231,9 @@ test("downloadStart shows a shadow-DOM progress bar without touching page nodes"
 
 test("done after 100ms keeps the bar until the 400ms floor, then shows path for 3s", () => {
   const env = makeEnv();
-  env.sandbox.__xiaogitDesktop.downloadStart();
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
   env.advance(100);
-  env.sandbox.__xiaogitDesktop.downloadDone(true, PATH);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, true, PATH);
   env.advance(299);
   assert.equal(env.part("bar").style.display, "block", "bar still visible at 399ms");
   assert.equal(env.part("label").textContent, "");
@@ -250,8 +250,8 @@ test("done after 100ms keeps the bar until the 400ms floor, then shows path for 
 
 test("instant download still shows the bar for ~400ms", () => {
   const env = makeEnv();
-  env.sandbox.__xiaogitDesktop.downloadStart();
-  env.sandbox.__xiaogitDesktop.downloadDone(true, PATH);
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, true, PATH);
   assert.equal(env.part("bar").style.display, "block");
   env.advance(399);
   assert.equal(env.part("bar").style.display, "block");
@@ -262,7 +262,7 @@ test("instant download still shows the bar for ~400ms", () => {
 
 test("done without start still shows the bar for ~400ms before the toast", () => {
   const env = makeEnv();
-  env.sandbox.__xiaogitDesktop.downloadDone(true, PATH);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, true, PATH);
   assert.equal(env.part("bar").style.display, "block");
   env.advance(400);
   assert.equal(env.part("label").textContent, "已保存到 " + PATH);
@@ -270,8 +270,8 @@ test("done without start still shows the bar for ~400ms before the toast", () =>
 
 test("failure shows 导出失败 without a path", () => {
   const env = makeEnv();
-  env.sandbox.__xiaogitDesktop.downloadStart();
-  env.sandbox.__xiaogitDesktop.downloadDone(false, PATH);
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, false, PATH);
   env.advance(400);
   assert.equal(env.part("bar").style.display, "none");
   assert.equal(env.part("label").textContent, "导出失败");
@@ -281,16 +281,16 @@ test("failure shows 导出失败 without a path", () => {
 
 test("success without path falls back to 已保存", () => {
   const env = makeEnv();
-  env.sandbox.__xiaogitDesktop.downloadStart();
-  env.sandbox.__xiaogitDesktop.downloadDone(true, null);
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, true, null);
   env.advance(400);
   assert.equal(env.part("label").textContent, "已保存");
 });
 
 test("out-of-order done before start still reaches the toast", () => {
   const env = makeEnv();
-  env.sandbox.__xiaogitDesktop.downloadDone(true, PATH);
-  env.sandbox.__xiaogitDesktop.downloadStart();
+  env.sandbox.__xiaogitDesktop.downloadDone(1, true, PATH);
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
   env.advance(399);
   assert.equal(env.part("bar").style.display, "block");
   env.advance(1);
@@ -299,18 +299,96 @@ test("out-of-order done before start still reaches the toast", () => {
 
 test("a second export restarts the bar and replaces the pending toast", () => {
   const env = makeEnv();
-  env.sandbox.__xiaogitDesktop.downloadStart();
-  env.sandbox.__xiaogitDesktop.downloadDone(true, PATH);
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, true, PATH);
   env.advance(400);
   assert.equal(env.part("label").textContent, "已保存到 " + PATH);
-  env.sandbox.__xiaogitDesktop.downloadStart();
+  env.sandbox.__xiaogitDesktop.downloadStart(2);
   assert.equal(env.part("bar").style.display, "block");
   assert.equal(env.part("label").textContent, "");
   env.advance(3000);
   assert.equal(env.part("bar").style.display, "block", "previous toast timer must not hide the new progress");
-  env.sandbox.__xiaogitDesktop.downloadDone(false, null);
+  env.sandbox.__xiaogitDesktop.downloadDone(2, false, null);
   env.advance(400);
   assert.equal(env.part("label").textContent, "导出失败");
+});
+
+const SECOND_PATH = String.raw`C:\Users\me\Downloads\xiaogit-board.mjs`;
+
+test("overlapping export keeps the bar while the second is still running", () => {
+  const env = makeEnv();
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, true, PATH);
+  env.advance(300);
+  env.sandbox.__xiaogitDesktop.downloadStart(2);
+  // 400ms：A 的最短显示到期，但 B 仍在进行，A 的提示不能盖掉进度条。
+  env.advance(100);
+  assert.equal(env.part("bar").style.display, "block", "bar must stay while B is running");
+  assert.equal(env.part("label").textContent, "", "A's toast must not replace B's progress");
+  env.sandbox.__xiaogitDesktop.downloadDone(2, true, SECOND_PATH);
+  env.advance(299);
+  assert.equal(env.part("bar").style.display, "block", "B keeps its own 400ms floor");
+  env.advance(1);
+  assert.equal(env.part("label").textContent, "已保存到 " + SECOND_PATH);
+});
+
+test("second export keeps its own 400ms floor when the first finishes earlier", () => {
+  const env = makeEnv();
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, true, PATH);
+  env.advance(300);
+  env.sandbox.__xiaogitDesktop.downloadStart(2);
+  env.sandbox.__xiaogitDesktop.downloadDone(2, true, SECOND_PATH);
+  // 400ms：A 的计时到期，B 只经过了 100ms，不能被 A 的成功提示截断。
+  env.advance(100);
+  assert.equal(env.part("bar").style.display, "block", "A's timer must not cut B's floor short");
+  assert.equal(env.part("label").textContent, "");
+  env.advance(299);
+  assert.equal(env.part("bar").style.display, "block");
+  env.advance(1);
+  assert.equal(env.part("label").textContent, "已保存到 " + SECOND_PATH);
+});
+
+test("interleaved exports with ids finish independently", () => {
+  const env = makeEnv();
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.advance(300);
+  env.sandbox.__xiaogitDesktop.downloadStart(2);
+  env.sandbox.__xiaogitDesktop.downloadDone(2, true, SECOND_PATH);
+  env.advance(200); // 500ms：导出 1 失败，导出 2 仍在最短显示期内。
+  env.sandbox.__xiaogitDesktop.downloadDone(1, false, null);
+  assert.equal(env.part("bar").style.display, "block");
+  assert.equal(env.part("label").textContent, "", "failed export 1 must not toast over export 2");
+  env.advance(199);
+  assert.equal(env.part("bar").style.display, "block");
+  env.advance(1);
+  assert.equal(env.part("label").textContent, "导出失败", "failure must not be hidden by later success");
+});
+
+test("a failed export still reports failure after a later export succeeds", () => {
+  const env = makeEnv();
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, false, null);
+  env.advance(300);
+  env.sandbox.__xiaogitDesktop.downloadStart(2);
+  env.advance(100); // 400ms：导出 1 的失败计时到期，导出 2 仍在进行。
+  assert.equal(env.part("bar").style.display, "block");
+  env.sandbox.__xiaogitDesktop.downloadDone(2, true, SECOND_PATH);
+  env.advance(300); // 700ms：导出 2 的最短显示到期。
+  assert.equal(env.part("label").textContent, "导出失败", "failure must not be lost behind later success");
+});
+
+test("a failure toast does not leak into the next export", () => {
+  const env = makeEnv();
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
+  env.sandbox.__xiaogitDesktop.downloadDone(1, false, null);
+  env.advance(400);
+  assert.equal(env.part("label").textContent, "导出失败");
+  env.advance(3000);
+  env.sandbox.__xiaogitDesktop.downloadStart(2);
+  env.sandbox.__xiaogitDesktop.downloadDone(2, true, SECOND_PATH);
+  env.advance(400);
+  assert.equal(env.part("label").textContent, "已保存到 " + SECOND_PATH);
 });
 
 test("fallback reports a[download] clicks via IPC without bubbling from detached links", () => {
@@ -344,7 +422,7 @@ test("downloads still work when window.ipc is absent", () => {
   anchor.download = "xiaogit-recommend.mjs";
   anchor.click();
   assert.equal(env.ipcMessages.length, 0);
-  env.sandbox.__xiaogitDesktop.downloadStart();
+  env.sandbox.__xiaogitDesktop.downloadStart(1);
   assert.equal(env.part("bar").style.display, "block");
 });
 

@@ -3,10 +3,10 @@
 //! assets (lucide script + license) in `OUT_DIR`, and generates the Windows
 //! version resource + icon.
 
-#[path = "src/version.rs"]
-mod version;
 #[path = "src/lucide.rs"]
 mod lucide;
+#[path = "src/version.rs"]
+mod version;
 
 use std::path::{Path, PathBuf};
 
@@ -34,7 +34,8 @@ fn main() {
         println!("cargo:rerun-if-changed={path}");
     }
 
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo");
+    let manifest_dir =
+        std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo");
     let manifest_path = Path::new(&manifest_dir);
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo"));
 

@@ -13,10 +13,8 @@ const VENDOR_LICENSE: &str = "vendor/LICENSE";
 
 /// 在临时目录下模拟 `repo/desktop` 布局，返回其中的 `desktop` 目录作为 manifest_dir。
 fn temp_dir(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "xiaogit-lucide-test-{}-{name}",
-        std::process::id()
-    ));
+    let root =
+        std::env::temp_dir().join(format!("xiaogit-lucide-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let desktop = root.join("desktop");
     std::fs::create_dir_all(&desktop).unwrap();

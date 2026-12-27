@@ -2,7 +2,7 @@
 //! 系统下载目录、原生「另存为」对话框。
 //!
 //! 桌面版 06（#7）：外链交系统默认浏览器；窗口几何记录时以 OS 实际状态判断最大化。
-//! 桌面版 07（#8）：导出脚本的另存为对话框与默认下载目录。
+//! 桌面版 07（#8）：导出文件的另存为对话框与默认下载目录。
 
 /// 用系统默认浏览器打开 http(s) 外链。
 #[cfg(windows)]
@@ -69,10 +69,11 @@ pub fn window_hwnd(_window: &tao::window::Window) -> Option<Hwnd> {
 #[cfg(windows)]
 pub fn downloads_dir() -> Option<std::path::PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Downloads};
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
 
     let mut raw = std::ptr::null_mut();
-    let hr = unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut raw) };
+    let hr =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut raw) };
     if hr < 0 || raw.is_null() {
         return None;
     }
@@ -92,19 +93,20 @@ pub fn downloads_dir() -> Option<std::path::PathBuf> {
 
 /// 弹出原生「另存为」对话框，初值为 `initial` 的完整路径；取消或出错返回 `None`。
 #[cfg(windows)]
-pub fn save_file_dialog(
-    owner: Hwnd,
-    initial: &std::path::Path,
-) -> Option<std::path::PathBuf> {
+pub fn save_file_dialog(owner: Hwnd, initial: &std::path::Path) -> Option<std::path::PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::{
-        GetSaveFileNameW, OPENFILENAMEW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR,
-        OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+        GetSaveFileNameW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT,
+        OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
 
     const BUFFER_LEN: usize = 1024;
     let initial = std::path::absolute(initial).unwrap_or_else(|_| initial.to_path_buf());
     let mut buffer = vec![0u16; BUFFER_LEN];
-    let initial_wide: Vec<u16> = initial.as_os_str().to_string_lossy().encode_utf16().collect();
+    let initial_wide: Vec<u16> = initial
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .collect();
     // 初值超长时退回只给文件名，避免对话框拿到截断路径。
     let (seed, seed_dir): (Vec<u16>, Option<Vec<u16>>) = if initial_wide.len() + 1 < BUFFER_LEN {
         let parent = initial
@@ -131,7 +133,10 @@ pub fn save_file_dialog(
     let filter: Vec<u16> = "脚本文件 (*.mjs)\0*.mjs\0所有文件 (*.*)\0*.*\0\0"
         .encode_utf16()
         .collect();
-    let title: Vec<u16> = "导出脚本".encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = "导出脚本"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let def_ext: Vec<u16> = "mjs".encode_utf16().chain(std::iter::once(0)).collect();
 
     let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
@@ -140,21 +145,23 @@ pub fn save_file_dialog(
     dialog.lpstrFilter = filter.as_ptr();
     dialog.lpstrFile = buffer.as_mut_ptr();
     dialog.nMaxFile = buffer.len() as u32;
-    dialog.lpstrInitialDir = seed_dir.as_ref().map_or(std::ptr::null(), |dir| dir.as_ptr());
+    dialog.lpstrInitialDir = seed_dir
+        .as_ref()
+        .map_or(std::ptr::null(), |dir| dir.as_ptr());
     dialog.lpstrTitle = title.as_ptr();
     dialog.lpstrDefExt = def_ext.as_ptr();
-    dialog.Flags = OFN_EXPLORER
-        | OFN_OVERWRITEPROMPT
-        | OFN_PATHMUSTEXIST
-        | OFN_NOCHANGEDIR
-        | OFN_HIDEREADONLY;
+    dialog.Flags =
+        OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
 
     let accepted = unsafe { GetSaveFileNameW(&mut dialog) };
     if accepted == 0 {
         // 0 = 用户取消（或对话框出错）；两种都按取消处理：拒绝下载、不留 UI。
         return None;
     }
-    let len = buffer.iter().position(|&ch| ch == 0).unwrap_or(buffer.len());
+    let len = buffer
+        .iter()
+        .position(|&ch| ch == 0)
+        .unwrap_or(buffer.len());
     if len == 0 {
         return None;
     }

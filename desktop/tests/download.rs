@@ -12,7 +12,10 @@ const DOWNLOADS: &str = r"C:\Users\me\Downloads";
 fn suggested_path_with_filename_lands_in_downloads_dir() {
     let suggested = Path::new(r"C:\Users\me\Downloads\xiaogit-recommend.mjs");
     let resolved = download::resolve_save_path(suggested, Some(Path::new(DOWNLOADS)), None);
-    assert_eq!(resolved, PathBuf::from(r"C:\Users\me\Downloads\xiaogit-recommend.mjs"));
+    assert_eq!(
+        resolved,
+        PathBuf::from(r"C:\Users\me\Downloads\xiaogit-recommend.mjs")
+    );
 }
 
 #[test]
@@ -20,7 +23,10 @@ fn suggested_path_keeps_filename_but_uses_downloads_dir_as_default_directory() {
     // WebView2 给的目录可能不同（如用户改过默认下载位置）；默认目录仍取系统下载目录。
     let suggested = Path::new(r"D:\somewhere\else\xiaogit-board.mjs");
     let resolved = download::resolve_save_path(suggested, Some(Path::new(DOWNLOADS)), None);
-    assert_eq!(resolved, PathBuf::from(r"C:\Users\me\Downloads\xiaogit-board.mjs"));
+    assert_eq!(
+        resolved,
+        PathBuf::from(r"C:\Users\me\Downloads\xiaogit-board.mjs")
+    );
 }
 
 #[test]
@@ -30,7 +36,10 @@ fn empty_suggested_path_falls_back_to_reported_download_name() {
         Some(Path::new(DOWNLOADS)),
         Some("xiaogit-channel.mjs"),
     );
-    assert_eq!(resolved, PathBuf::from(r"C:\Users\me\Downloads\xiaogit-channel.mjs"));
+    assert_eq!(
+        resolved,
+        PathBuf::from(r"C:\Users\me\Downloads\xiaogit-channel.mjs")
+    );
 }
 
 #[test]
@@ -40,24 +49,25 @@ fn directory_only_suggested_path_falls_back_to_reported_download_name() {
         Some(Path::new(DOWNLOADS)),
         Some("xiaogit-board.mjs"),
     );
-    assert_eq!(resolved, PathBuf::from(r"C:\Users\me\Downloads\xiaogit-board.mjs"));
+    assert_eq!(
+        resolved,
+        PathBuf::from(r"C:\Users\me\Downloads\xiaogit-board.mjs")
+    );
 }
 
 #[test]
 fn existing_directory_suggested_path_falls_back_to_reported_download_name() {
     let dir = std::env::temp_dir();
-    let resolved = download::resolve_save_path(&dir, Some(Path::new(DOWNLOADS)), Some("xiaogit-board.mjs"));
+    let resolved =
+        download::resolve_save_path(&dir, Some(Path::new(DOWNLOADS)), Some("xiaogit-board.mjs"));
     assert_eq!(resolved, PathBuf::from(DOWNLOADS).join("xiaogit-board.mjs"));
 }
 
 #[test]
 fn unsafe_reported_name_is_ignored_and_default_export_name_used() {
     for bad in ["..\\evil.mjs", "a/b.mjs", "C:\\x\\y.mjs", "", "..", "."] {
-        let resolved = download::resolve_save_path(
-            Path::new(""),
-            Some(Path::new(DOWNLOADS)),
-            Some(bad),
-        );
+        let resolved =
+            download::resolve_save_path(Path::new(""), Some(Path::new(DOWNLOADS)), Some(bad));
         assert_eq!(
             resolved,
             PathBuf::from(DOWNLOADS).join(download::DEFAULT_EXPORT_NAME),
@@ -118,21 +128,21 @@ fn parse_ipc_rejects_other_messages_and_unsafe_names() {
 
 #[test]
 fn start_script_calls_namespaced_hook() {
-    let js = download::start_script();
+    let js = download::start_script(7);
     assert!(js.contains("window.__xiaogitDesktop"));
-    assert!(js.contains("downloadStart()"));
+    assert!(js.contains("downloadStart(7)"));
     assert!(!js.contains("#toast"));
 }
 
 #[test]
 fn done_script_encodes_success_path_as_js_string() {
     let path = Path::new(r#"C:\Users\me\Downloads\"quote" 中文\xiaogit-recommend.mjs"#);
-    let js = download::done_script(true, Some(path));
+    let js = download::done_script(7, true, Some(path));
     assert!(js.contains("window.__xiaogitDesktop"));
-    assert!(js.contains("downloadDone(true,"));
+    assert!(js.contains("downloadDone(7, true,"));
     // 路径必须是合法 JS 字符串字面量：用 JSON 解析回来应与原路径一致。
     let literal = js
-        .split("downloadDone(true, ")
+        .split("downloadDone(7, true, ")
         .nth(1)
         .and_then(|rest| rest.strip_suffix(')'))
         .expect("done_script embeds path literal");
@@ -142,6 +152,35 @@ fn done_script_encodes_success_path_as_js_string() {
 
 #[test]
 fn done_script_encodes_failure_without_path() {
-    let js = download::done_script(false, Some(Path::new(r"C:\x\y.mjs")));
-    assert!(js.contains("downloadDone(false, null)"), "{js}");
+    let js = download::done_script(3, false, Some(Path::new(r"C:\x\y.mjs")));
+    assert!(js.contains("downloadDone(3, false, null)"), "{js}");
+}
+
+#[test]
+fn pending_downloads_pair_overlapping_completions_by_id() {
+    let mut pending = download::PendingDownloads::new();
+    let a = pending.started("blob:http://127.0.0.1:17518/a");
+    let b = pending.started("blob:http://127.0.0.1:17518/b");
+    assert_ne!(a, b);
+    // A 先完成只消耗 A 的登记，B 的完成事件仍能配对。
+    assert_eq!(pending.completed("blob:http://127.0.0.1:17518/a"), Some(a));
+    assert_eq!(pending.completed("blob:http://127.0.0.1:17518/a"), None);
+    assert_eq!(pending.completed("blob:http://127.0.0.1:17518/b"), Some(b));
+}
+
+#[test]
+fn pending_downloads_ignore_unconfirmed_downloads() {
+    let mut pending = download::PendingDownloads::new();
+    // 另存为对话框取消：started 从未登记，完成回调不产生编号。
+    assert_eq!(pending.completed("blob:cancelled"), None);
+}
+
+#[test]
+fn pending_downloads_pair_same_uri_in_start_order() {
+    let mut pending = download::PendingDownloads::new();
+    let first = pending.started("blob:same");
+    let second = pending.started("blob:same");
+    assert_eq!(pending.completed("blob:same"), Some(first));
+    assert_eq!(pending.completed("blob:same"), Some(second));
+    assert_eq!(pending.completed("blob:same"), None);
 }

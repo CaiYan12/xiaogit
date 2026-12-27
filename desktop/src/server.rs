@@ -75,6 +75,8 @@ pub struct Options {
 struct Context {
     /// 本服务期望的 `Host` 头：`127.0.0.1:<实际端口>`。
     host: String,
+    /// 本应用 origin：`http://127.0.0.1:<实际端口>`（`/focus` 与 `/ai` 的来源校验共用）。
+    origin: String,
     api_key: Option<String>,
     test_routes: bool,
     on_focus: Arc<dyn Fn() + Send + Sync>,
@@ -120,8 +122,11 @@ pub fn serve(listener: TcpListener, options: Options) -> RunningServer {
     let server = Arc::new(
         Server::from_listener(listener, None).expect("tiny_http accepts a bound TcpListener"),
     );
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
     let context = Arc::new(Context {
-        host: format!("127.0.0.1:{port}"),
+        host,
+        origin,
         api_key: options.api_key.filter(|key| !key.is_empty()),
         test_routes: options.test_routes,
         on_focus: options.on_focus,
@@ -188,14 +193,14 @@ fn handle(mut request: Request, context: &Context) {
             if request.method() != &Method::Post {
                 return respond_json(request, 404, "{}");
             }
+            // 无 Origin 也接受（仅本机 /focus）；有则必须等于本应用 origin。
             let origin = request
                 .headers()
                 .iter()
                 .find(|header| header.field.equiv("Origin"))
                 .map(|header| header.value.as_str());
-            let expected_origin = format!("http://{}", context.host);
             if let Some(origin) = origin {
-                if origin != expected_origin {
+                if origin != context.origin {
                     return respond_json(request, 403, "{}");
                 }
             }
@@ -275,7 +280,8 @@ fn respond_github(request: Request, result: Result<String, github::Error>) {
         Ok(body) => (200, body),
         Err(github::Error::Status(status)) => (
             502,
-            serde_json::json!({ "error": format!("GitHub 暂时无法返回数据（{status}）") }).to_string(),
+            serde_json::json!({ "error": format!("GitHub 暂时无法返回数据（{status}）") })
+                .to_string(),
         ),
         Err(github::Error::Other(_)) => (502, generic_error_body()),
     };
@@ -289,7 +295,6 @@ fn respond_github(request: Request, result: Result<String, github::Error>) {
 /// 密钥取请求体 `key`，否则环境变量 `DEEPSEEK_API_KEY`，皆无 → 401；
 /// 上游非 2xx 原状态码返回中文错误；其余失败统一 502。
 fn handle_ai(mut request: Request, context: &Context) {
-    let expected_origin = format!("http://{}", context.host);
     let origin = request
         .headers()
         .iter()
@@ -301,7 +306,7 @@ fn handle_ai(mut request: Request, context: &Context) {
         .find(|header| header.field.equiv("Content-Type"))
         .map(|header| header.value.as_str().to_string());
     if request.method() != &Method::Post
-        || origin.as_deref() != Some(expected_origin.as_str())
+        || origin.as_deref() != Some(context.origin.as_str())
         || content_type.as_deref() != Some("application/json")
     {
         return respond_json(request, 403, "{}");

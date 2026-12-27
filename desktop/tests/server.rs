@@ -19,6 +19,10 @@ mod ai;
 #[path = "../src/version.rs"]
 mod version;
 
+#[allow(dead_code)]
+#[path = "../src/http.rs"]
+mod http;
+
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -89,9 +93,21 @@ fn root_serves_embedded_index_html() {
 fn static_routes_serve_embedded_upstream_files() {
     let (_running, port) = start(options(false));
     let cases: [(&str, &str, &[u8]); 3] = [
-        ("/app.js", "text/javascript; charset=utf-8", include_bytes!("../../public/app.js")),
-        ("/style.css", "text/css; charset=utf-8", include_bytes!("../../public/style.css")),
-        ("/data.json", "application/json; charset=utf-8", include_bytes!("../../public/data.json")),
+        (
+            "/app.js",
+            "text/javascript; charset=utf-8",
+            include_bytes!("../../public/app.js"),
+        ),
+        (
+            "/style.css",
+            "text/css; charset=utf-8",
+            include_bytes!("../../public/style.css"),
+        ),
+        (
+            "/data.json",
+            "application/json; charset=utf-8",
+            include_bytes!("../../public/data.json"),
+        ),
     ];
     for (path, content_type, expected) in cases {
         let reply = request(port, "GET", path, &[]);
@@ -121,8 +137,14 @@ fn icons_route_serves_lucide_javascript() {
         Some("text/javascript; charset=utf-8")
     );
     assert_eq!(reply.header("Cache-Control"), None);
-    assert!(reply.body.contains("lucide"), "icons.js must contain lucide");
-    assert!(reply.body.contains("createIcons"), "icons.js must expose createIcons");
+    assert!(
+        reply.body.contains("lucide"),
+        "icons.js must contain lucide"
+    );
+    assert!(
+        reply.body.contains("createIcons"),
+        "icons.js must expose createIcons"
+    );
     // 与 build.rs 选中的同一来源逐字节一致（node_modules 优先，缺失时 vendor）。
     let source = lucide::js(Path::new(env!("CARGO_MANIFEST_DIR")));
     let expected = std::fs::read(&source).expect("read selected lucide source");
@@ -145,7 +167,8 @@ fn embedded_data_has_24_featured_projects() {
     let (_running, port) = start(options(false));
     let reply = request(port, "GET", "/data.json", &[]);
     assert_eq!(reply.status, 200);
-    let projects: Vec<serde_json::Value> = serde_json::from_str(&reply.body).expect("valid JSON array");
+    let projects: Vec<serde_json::Value> =
+        serde_json::from_str(&reply.body).expect("valid JSON array");
     assert_eq!(projects.len(), 24);
     for project in &projects {
         assert!(project["id"].as_str().is_some_and(|id| id.contains('/')));
@@ -156,7 +179,13 @@ fn embedded_data_has_24_featured_projects() {
 #[test]
 fn static_routes_ignore_query_string() {
     let (_running, port) = start(options(false));
-    for path in ["/?v=1", "/style.css?v=2", "/data.json?t=3", "/icons.js?x=1", "/app.js?y=2"] {
+    for path in [
+        "/?v=1",
+        "/style.css?v=2",
+        "/data.json?t=3",
+        "/icons.js?x=1",
+        "/app.js?y=2",
+    ] {
         let reply = request(port, "GET", path, &[]);
         assert_eq!(reply.status, 200, "{path}");
     }
@@ -214,12 +243,7 @@ fn duplicate_host_header_returns_403() {
 #[test]
 fn cross_site_fetch_returns_403_json() {
     let (_running, port) = start(options(false));
-    let reply = request(
-        port,
-        "GET",
-        "/status",
-        &[("Sec-Fetch-Site", "cross-site")],
-    );
+    let reply = request(port, "GET", "/status", &[("Sec-Fetch-Site", "cross-site")]);
     assert_eq!(reply.status, 403);
     assert_eq!(reply.header("Content-Type"), Some("application/json"));
     assert_eq!(reply.header("Cache-Control"), Some("no-store"));
@@ -229,12 +253,7 @@ fn cross_site_fetch_returns_403_json() {
 #[test]
 fn same_origin_fetch_is_allowed() {
     let (_running, port) = start(options(false));
-    let reply = request(
-        port,
-        "GET",
-        "/status",
-        &[("Sec-Fetch-Site", "same-origin")],
-    );
+    let reply = request(port, "GET", "/status", &[("Sec-Fetch-Site", "same-origin")]);
     assert_eq!(reply.status, 200);
     assert_eq!(reply.body, r#"{"ready":false}"#);
 }
@@ -276,12 +295,7 @@ fn focus_post_invokes_handler_and_returns_json() {
 fn focus_rejects_foreign_origin() {
     let (calls, options) = focus_counter();
     let (_running, port) = start(options);
-    let reply = request(
-        port,
-        "POST",
-        "/focus",
-        &[("Origin", "http://evil.example")],
-    );
+    let reply = request(port, "POST", "/focus", &[("Origin", "http://evil.example")]);
     assert_eq!(reply.status, 403);
     assert_eq!(reply.header("Content-Type"), Some("application/json"));
     assert_eq!(reply.body, "{}");
@@ -354,7 +368,10 @@ fn bind_reports_occupied_port_without_changing_port() {
     assert_eq!(err.port, port);
     assert_eq!(err.kind, std::io::ErrorKind::AddrInUse);
     let message = err.to_string();
-    assert!(message.contains(&format!("127.0.0.1:{port}")), "message: {message}");
+    assert!(
+        message.contains(&format!("127.0.0.1:{port}")),
+        "message: {message}"
+    );
     assert!(message.contains("占用"), "message: {message}");
     drop(occupied);
 }

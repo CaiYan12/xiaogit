@@ -57,7 +57,10 @@ impl Rect {
 
 /// 由 `LOCALAPPDATA` 值推导应用数据目录；缺失时回退到系统临时目录。
 pub fn app_data_dir_from(local_app_data: Option<&str>) -> PathBuf {
-    let base = match local_app_data.map(str::trim).filter(|value| !value.is_empty()) {
+    let base = match local_app_data
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         Some(value) => PathBuf::from(value),
         None => std::env::temp_dir(),
     };

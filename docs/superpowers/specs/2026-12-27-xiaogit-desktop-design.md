@@ -110,7 +110,7 @@ desktop/
 - 几何记忆：`%LOCALAPPDATA%\xiaogit-desktop\window.json`（位置/大小/最大化），关闭时保存、启动时校验仍在可见屏幕内。
 - 关窗（含 Alt+F4）→ 置退出标志 → 事件循环结束 → 进程退出（服务线程随进程结束）。
 - 单实例：命名互斥量 `Local\xiaogit-desktop`；已有实例 → `POST /focus`（还原 + 聚焦 + 置前）→ 退出。
-- 图标：窗口/任务栏运行时图标 + exe 资源图标同一份 `icon.ico`（由页面左上角彩虹猫 SVG 裁 44×44 方图光栅化生成）。
+- 图标：窗口/任务栏运行时图标用 32×32 的 `icon-32.rgba`，exe 资源图标用 `icon.ico`（两者由 `tools/gen-icon.mjs` 从页面左上角彩虹猫 SVG 裁 44×44 方图光栅化生成）。
 
 ### 外链、导航、调试
 
@@ -124,8 +124,8 @@ desktop/
 页面现有实现：`public/app.js:2141-2157` 用 `Blob + <a download>` 导出 `xiaogit-recommend.mjs` / `xiaogit-board.mjs` / `xiaogit-channel.mjs`。壳侧处理：
 
 1. `with_download_started_handler(url, &mut path) -> bool`：以 WebView2 给出的建议路径（系统「下载」目录 + 建议文件名）为初值弹出原生「另存为」对话框；取消返回 `false`；确认则赋绝对路径并返回 `true`，同时通知注入脚本显示不确定进度条（细胶囊，视觉模仿 `#toast`）。
-2. `with_download_completed_handler(url, path, ok)`：成功 → 隐藏进度条并提示「已保存到 <path>」（约 3 秒后消失）；失败 → 提示「导出失败」。进度条最短显示 400ms 保证可见。
-3. 注入脚本：`with_initialization_script` 注入自包含脚本，命名空间 `window.__xiaogitDesktop`，Shadow DOM 自建节点与样式，不读不写页面 `#toast` 与任何页面 id/class；壳用 `evaluate_script` 驱动 `__xiaogitDesktop.downloadStart()` / `downloadDone(ok, path)`。
+2. `with_download_completed_handler(url, path, ok)`：成功 → 隐藏进度条并提示「已保存到 <path>」（约 3 秒后消失）；失败 → 提示「导出失败」。进度条最短显示 400ms 保证可见。壳按下载 URI 把每次开始与完成回调配对并分配编号（`PendingDownloads`），每次导出独立计时；交叠导出时等最后一个完成再显示提示，同批中有失败则显示「导出失败」（失败优先于成功）。
+3. 注入脚本：`with_initialization_script` 注入自包含脚本，命名空间 `window.__xiaogitDesktop`，Shadow DOM 自建节点与样式，不读不写页面 `#toast` 与任何页面 id/class；壳用 `evaluate_script` 驱动 `__xiaogitDesktop.downloadStart(id)` / `downloadDone(id, ok, path)`。
 4. 兜底（smoke 验证若 blob 下载拿不到建议文件名）：注入脚本监听 `a[download]` 点击并用 `with_ipc_handler` 把文件名上报给壳。仍然不碰上游文件。
 5. wry 0.58.2 不暴露字节级进度；导出物是内存 Blob（几 KB），瞬时完成，故用不确定进度条。将来若需下载大文件再经 WebView2 `DownloadOperation` 取真实进度。
 
@@ -176,4 +176,5 @@ powershell -File desktop\tools\build.ps1             # CARGO_TARGET_DIR 指向 %
 - **权限回调**：放行 `ClipboardRead` 与 `AutomaticDownloads`（连续导出脚本时 WebView2 会拦截第二次自动下载），而非仅在剪贴板写被拒时兜底。
 - **对照测试端口**：Rust 侧由 `parity-check.mjs` 自动选择空闲端口经 `XIAOGIT_PORT` 传入（不再固定 17518）。
 - **发版流程**：手工复制 exe 的命令改为 `tools/release.ps1`（校验 `--version`/文件版本与 `version.json` 一致、生成资产与 release notes，打印但不执行 `gh release create`）。
+- **运行时图标**：窗口/任务栏运行时图标用 `icon-32.rgba`（32×32），exe 资源图标用 `icon.ico`；两者由 `tools/gen-icon.mjs` 从同一份 44×44 标志生成。
 - **上游差异**：`/search` 的 `page` 钳制、缓存容量等边缘差异见 `desktop/PARITY.md`「已知差异」。

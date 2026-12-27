@@ -38,7 +38,7 @@ _Avoid_: 地址、域名
 
 **导出文件**:
 页面通过 `Blob` + `<a download>` 生成的脚本文件：`xiaogit-recommend.mjs`、`xiaogit-board.mjs`、`xiaogit-channel.mjs`。
-_Avoid_: 下载物、导出脚本（作为名词时）
+_Avoid_: 下载物、导出脚本（作为名词时；指页面「导出脚本」按钮本身时除外）
 
 **导出进度条**:
 下载导出文件期间显示的底部不确定进度指示，视觉与提示（toast）一致；完成或失败后替换为导出提示。

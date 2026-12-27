@@ -46,19 +46,13 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let revision: u32 = env!("XIAOGIT_REVISION")
-            .parse()
-            .expect("build.rs sets XIAOGIT_REVISION to a number");
         Self {
             api_base: "https://api.github.com".to_string(),
             raw_base: "https://raw.githubusercontent.com".to_string(),
             ttl: CACHE_TTL,
             capacity: CACHE_CAPACITY,
             timeout: NETWORK_TIMEOUT,
-            user_agent: format!(
-                "xiaogit-desktop/{}",
-                crate::version::display_version(env!("XIAOGIT_UPSTREAM_VERSION"), revision)
-            ),
+            user_agent: crate::http::default_user_agent(),
         }
     }
 }
@@ -147,19 +141,7 @@ pub struct Github {
 
 impl Github {
     pub fn new(config: Config) -> Self {
-        // Windows 上 native-tls 即系统 SChannel；根证书使用系统证书库（非 Mozilla 内置根）。
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::NativeTls)
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
-        let agent_config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .timeout_global(Some(config.timeout))
-            .user_agent(config.user_agent)
-            .accept("*/*")
-            .build();
-        let agent: ureq::Agent = agent_config.into();
+        let agent = crate::http::agent(config.timeout, config.user_agent);
         Self {
             api_base: config.api_base.trim_end_matches('/').to_string(),
             raw_base: config.raw_base.trim_end_matches('/').to_string(),
@@ -349,7 +331,10 @@ mod tests {
 
     #[test]
     fn query_param_decodes_plus_percent_and_first_wins() {
-        assert_eq!(query_param("q=a+b%20c&page=2", "q").as_deref(), Some("a b c"));
+        assert_eq!(
+            query_param("q=a+b%20c&page=2", "q").as_deref(),
+            Some("a b c")
+        );
         assert_eq!(query_param("q=%E4%B8%AD", "q").as_deref(), Some("中"));
         assert_eq!(query_param("q=1&q=2", "q").as_deref(), Some("1"));
         assert_eq!(query_param("q", "q").as_deref(), Some(""));
@@ -462,7 +447,9 @@ mod tests {
              ![b](https://github.com/o/r/raw/main/x.png)\n",
         );
         for i in 0..8 {
-            md.push_str(&format!("![p{i}](https://github.com/o/r/raw/main/p{i}.png)\n"));
+            md.push_str(&format!(
+                "![p{i}](https://github.com/o/r/raw/main/p{i}.png)\n"
+            ));
         }
         assert_eq!(
             extract_images(&md, BASE),
@@ -484,7 +471,10 @@ mod tests {
         cache.insert("u1", t0, Cached::Text("a".to_string()));
         let at = |secs| t0 + Duration::from_secs(secs);
         assert_eq!(cache.get("u1", at(0)), Some(Cached::Text("a".to_string())));
-        assert_eq!(cache.get("u1", at(599)), Some(Cached::Text("a".to_string())));
+        assert_eq!(
+            cache.get("u1", at(599)),
+            Some(Cached::Text("a".to_string()))
+        );
         assert_eq!(cache.get("u1", at(600)), None);
         assert_eq!(cache.get("u1", at(601)), None);
     }
@@ -554,9 +544,9 @@ fn parse_page(raw: Option<&str>) -> u32 {
         // 只接受十进制数字写法，避免 Rust 把 "inf"/"NaN" 当数字（JS `Number` 视为 NaN）。
         .filter(|value| {
             !value.is_empty()
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.' | b'e' | b'E'))
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.' | b'e' | b'E')
+                })
         })
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| !value.is_nan() && *value != 0.0)

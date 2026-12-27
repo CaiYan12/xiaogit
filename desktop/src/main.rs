@@ -8,6 +8,7 @@
 mod ai;
 mod download;
 mod github;
+mod http;
 mod server;
 mod shell;
 mod version;
@@ -26,10 +27,11 @@ enum UserEvent {
     Focus,
     /// 页面 `document.title` 变化，窗口标题跟随。
     Title(String),
-    /// 用户已确认另存为：下载开始，让注入脚本显示导出进度条。
-    DownloadStarted,
+    /// 用户已确认另存为：下载开始，让注入脚本显示导出进度条（`id` 区分交叠导出）。
+    DownloadStarted { id: u64 },
     /// 下载结束（仅用户确认过的下载）：成功显示导出提示，失败显示「导出失败」。
     DownloadDone {
+        id: u64,
         ok: bool,
         path: Option<std::path::PathBuf>,
     },
@@ -110,7 +112,10 @@ fn print_version() {
     let revision = env!("XIAOGIT_REVISION")
         .parse()
         .expect("build.rs sets XIAOGIT_REVISION to a number");
-    println!("{}", version::display_version(env!("XIAOGIT_UPSTREAM_VERSION"), revision));
+    println!(
+        "{}",
+        version::display_version(env!("XIAOGIT_UPSTREAM_VERSION"), revision)
+    );
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -133,8 +138,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // 命名互斥量标记本应用实例；已有实例时请求它还原/聚焦/置前并退出。
     let instance = InstanceMutex::acquire(INSTANCE_MUTEX);
-    if instance.as_ref().is_some_and(|mutex| mutex.already_running) && wake_existing(port) {
-        return Ok(());
+    let already_running = instance.as_ref().is_some_and(|mutex| mutex.already_running);
+    match shell::existing_instance_outcome(already_running, || wake_existing(port)) {
+        shell::InstanceOutcome::Start => {}
+        shell::InstanceOutcome::Focused => return Ok(()),
+        shell::InstanceOutcome::Unreachable => {
+            fatal("小Git书已在运行，但无法将窗口置前；请在任务栏切换到已有窗口。");
+        }
     }
 
     let listener = server::bind(port)?;
@@ -169,8 +179,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .available_monitors()
         .map(|monitor| monitor_rect(&monitor))
         .collect();
-    let restored = window_state::load(&state_path)
-        .and_then(|saved| window_state::restore(saved, &monitors));
+    let restored =
+        window_state::load(&state_path).and_then(|saved| window_state::restore(saved, &monitors));
 
     let icon = Icon::from_rgba(ICON_32.to_vec(), 32, 32)?;
     let mut window_builder = WindowBuilder::new()
@@ -231,14 +241,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let reported_name: std::sync::Arc<std::sync::Mutex<Option<String>>> =
         std::sync::Arc::new(std::sync::Mutex::new(None));
     // 只有用户确认另存为的下载才显示进度条/完成提示；取消后的失败回调要忽略。
-    let download_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // 按下载 URI 逐次关联开始与完成回调，交叠导出互不吞掉对方的完成事件。
+    let pending_downloads =
+        std::sync::Arc::new(std::sync::Mutex::new(download::PendingDownloads::new()));
     let start_proxy = event_loop.create_proxy();
     let done_proxy = event_loop.create_proxy();
 
     let ipc_names = std::sync::Arc::clone(&reported_name);
     let started_names = std::sync::Arc::clone(&reported_name);
-    let started_active = std::sync::Arc::clone(&download_active);
-    let completed_active = std::sync::Arc::clone(&download_active);
+    let started_pending = std::sync::Arc::clone(&pending_downloads);
+    let completed_pending = std::sync::Arc::clone(&pending_downloads);
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_background_color(BACKGROUND)
@@ -253,9 +265,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })
-        .with_download_started_handler(move |_url, path| {
-            // 先清零：上一次未完成的确认不能影响本次取消。
-            started_active.store(false, std::sync::atomic::Ordering::SeqCst);
+        .with_download_started_handler(move |uri, path| {
             let reported = started_names.lock().ok().and_then(|mut slot| slot.take());
             let initial = download::resolve_save_path(
                 path.as_path(),
@@ -266,16 +276,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let Some(chosen) = win::save_file_dialog(owner_hwnd, &initial) else {
                 return false;
             };
+            let Ok(mut pending) = started_pending.lock() else {
+                return false;
+            };
             *path = chosen;
-            started_active.store(true, std::sync::atomic::Ordering::SeqCst);
-            let _ = start_proxy.send_event(UserEvent::DownloadStarted);
+            let id = pending.started(&uri);
+            drop(pending);
+            let _ = start_proxy.send_event(UserEvent::DownloadStarted { id });
             true
         })
-        .with_download_completed_handler(move |_url, path, ok| {
-            if !completed_active.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                return;
-            }
-            let _ = done_proxy.send_event(UserEvent::DownloadDone { ok, path });
+        .with_download_completed_handler(move |uri, path, ok| {
+            let id = completed_pending
+                .lock()
+                .ok()
+                .and_then(|mut pending| pending.completed(&uri));
+            // 对话框取消等未确认的下载没有登记编号，忽略。
+            let Some(id) = id else { return };
+            let _ = done_proxy.send_event(UserEvent::DownloadDone { id, ok, path });
         })
         .with_document_title_changed_handler(move |title| {
             let _ = title_proxy.send_event(UserEvent::Title(title));
@@ -342,11 +359,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     window.set_title(&title);
                 }
             }
-            Event::UserEvent(UserEvent::DownloadStarted) => {
-                let _ = webview.evaluate_script(&download::start_script());
+            Event::UserEvent(UserEvent::DownloadStarted { id }) => {
+                let _ = webview.evaluate_script(&download::start_script(id));
             }
-            Event::UserEvent(UserEvent::DownloadDone { ok, path }) => {
-                let _ = webview.evaluate_script(&download::done_script(ok, path.as_deref()));
+            Event::UserEvent(UserEvent::DownloadDone { id, ok, path }) => {
+                let _ = webview.evaluate_script(&download::done_script(id, ok, path.as_deref()));
             }
             _ => {}
         }
@@ -363,7 +380,8 @@ fn monitor_rect(monitor: &tao::monitor::MonitorHandle) -> window_state::Rect {
 }
 
 /// 请求已运行实例还原/聚焦/置前；首次实例可能还在启动，短暂重试等待其监听就绪。
-fn wake_existing(port: u16) -> bool {    const ATTEMPTS: u32 = 20;
+fn wake_existing(port: u16) -> bool {
+    const ATTEMPTS: u32 = 20;
     for attempt in 0..ATTEMPTS {
         if server::request_focus(port) {
             return true;

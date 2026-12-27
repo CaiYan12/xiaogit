@@ -16,6 +16,10 @@ mod ai;
 #[path = "../src/version.rs"]
 mod version;
 
+#[allow(dead_code)]
+#[path = "../src/http.rs"]
+mod http;
+
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -82,10 +86,10 @@ impl MockUpstream {
                         )
                     })
                     .collect::<Vec<_>>();
-                requests_for_thread
-                    .lock()
-                    .unwrap()
-                    .push(Recorded { url: url.clone(), headers });
+                requests_for_thread.lock().unwrap().push(Recorded {
+                    url: url.clone(),
+                    headers,
+                });
                 let (status, body) = handler(&url);
                 let response = tiny_http::Response::from_string(body)
                     .with_status_code(tiny_http::StatusCode(status))
@@ -163,15 +167,27 @@ fn search_defaults_query_and_clamps_page_to_1_through_40() {
         ("/search?q=b&page=-5", "q=b%20archived%3Afalse", "page=1"),
         ("/search?q=c&page=999", "q=c%20archived%3Afalse", "page=40"),
         ("/search?q=d&page=abc", "q=d%20archived%3Afalse", "page=1"),
-        ("/search?q=%23rust", "q=%23rust%20archived%3Afalse", "page=1"),
-        ("/search?q=user%3Afoo", "q=user%3Afoo%20archived%3Afalse", "page=1"),
+        (
+            "/search?q=%23rust",
+            "q=%23rust%20archived%3Afalse",
+            "page=1",
+        ),
+        (
+            "/search?q=user%3Afoo",
+            "q=user%3Afoo%20archived%3Afalse",
+            "page=1",
+        ),
     ];
     for (path, query_part, page_part) in cases {
         let reply = request(port, "GET", path, &[]);
         assert_eq!(reply.status, 200, "{path}");
         assert_eq!(reply.body, "[]", "{path}");
         let last = upstream.requests().last().cloned().unwrap();
-        assert!(last.url.starts_with("/search/repositories?per_page=24&"), "{path}: {}", last.url);
+        assert!(
+            last.url.starts_with("/search/repositories?per_page=24&"),
+            "{path}: {}",
+            last.url
+        );
         assert!(last.url.contains(page_part), "{path}: {}", last.url);
         assert!(last.url.contains(query_part), "{path}: {}", last.url);
     }
@@ -261,7 +277,11 @@ fn cache_ttl_expiry_refetches_upstream() {
     let second = request(port, "GET", "/search?q=x", &[]);
     assert_eq!(second.status, 200);
     assert_eq!(second.body, first.body);
-    assert_eq!(upstream.requests().len(), 1, "hit within TTL must not refetch");
+    assert_eq!(
+        upstream.requests().len(),
+        1,
+        "hit within TTL must not refetch"
+    );
 
     thread::sleep(Duration::from_millis(350));
     let third = request(port, "GET", "/search?q=x", &[]);
@@ -372,17 +392,17 @@ fn images_extracts_filters_and_caches_readme() {
 fn images_falls_back_to_lowercase_readme() {
     let upstream = MockUpstream::start(|url| match url {
         "/o/r/main/README.md" => (404, String::new()),
-        "/o/r/main/readme.md" => (200, "![x](https://github.com/o/r/raw/main/x.png)".to_string()),
+        "/o/r/main/readme.md" => (
+            200,
+            "![x](https://github.com/o/r/raw/main/x.png)".to_string(),
+        ),
         _ => (404, String::new()),
     });
     let (_running, port) = start_with(config_for(&upstream));
 
     let reply = request(port, "GET", "/images?id=o/r&b=main", &[]);
     assert_eq!(reply.status, 200);
-    assert_eq!(
-        reply.body,
-        r#"["https://github.com/o/r/raw/main/x.png"]"#
-    );
+    assert_eq!(reply.body, r#"["https://github.com/o/r/raw/main/x.png"]"#);
     let urls: Vec<String> = upstream.requests().into_iter().map(|r| r.url).collect();
     assert_eq!(urls, vec!["/o/r/main/README.md", "/o/r/main/readme.md"]);
 }
@@ -404,7 +424,11 @@ fn images_invalid_params_return_empty_array_without_outbound() {
     ] {
         let reply = request(port, "GET", path, &[]);
         assert_eq!(reply.status, 200, "{path}");
-        assert_eq!(reply.header("Content-Type"), Some("application/json"), "{path}");
+        assert_eq!(
+            reply.header("Content-Type"),
+            Some("application/json"),
+            "{path}"
+        );
         assert_eq!(reply.body, "[]", "{path}");
     }
     assert!(upstream.requests().is_empty());
@@ -414,9 +438,7 @@ fn images_invalid_params_return_empty_array_without_outbound() {
 #[ignore = "hits api.github.com over the network (manual TLS/parity smoke)"]
 fn live_github_search_and_images() {
     let client = github::Github::new(github::Config::default());
-    let search = client
-        .search("q=stars:>2000&page=1")
-        .expect("live /search");
+    let search = client.search("q=stars:>2000&page=1").expect("live /search");
     let parsed: serde_json::Value = serde_json::from_str(&search).unwrap();
     assert!(parsed.as_array().is_some_and(|items| !items.is_empty()));
     println!("SEARCH={search}");

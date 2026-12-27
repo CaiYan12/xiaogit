@@ -52,8 +52,9 @@ fn serve_flag_runs_builtin_service_without_window() {
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
-            let request =
-                format!("GET /status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+            let request = format!(
+                "GET /status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+            );
             stream.write_all(request.as_bytes()).unwrap();
             let mut response = String::new();
             let _ = stream.read_to_string(&mut response);

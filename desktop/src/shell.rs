@@ -51,6 +51,31 @@ pub fn new_window_action(url: &str) -> NavAction {
     }
 }
 
+/// 单实例判定结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceOutcome {
+    /// 没有其它实例：继续启动。
+    Start,
+    /// 已有实例且已成功请求其置前：本进程退出。
+    Focused,
+    /// 已有实例但无法置前：提示后本进程退出（绝不启动第二个实例）。
+    Unreachable,
+}
+
+/// 互斥量显示已有实例时一律不启动：只尝试置前并退出。
+pub fn existing_instance_outcome(
+    already_running: bool,
+    wake: impl FnOnce() -> bool,
+) -> InstanceOutcome {
+    if !already_running {
+        InstanceOutcome::Start
+    } else if wake() {
+        InstanceOutcome::Focused
+    } else {
+        InstanceOutcome::Unreachable
+    }
+}
+
 /// devtools 开关：debug 构建默认启用；release 仅在 `XIAOGIT_DEVTOOLS=1` 时启用。
 pub fn devtools_enabled(is_debug: bool, env_value: Option<&str>) -> bool {
     is_debug || env_value == Some("1")

@@ -16,6 +16,10 @@ mod github;
 #[path = "../src/version.rs"]
 mod version;
 
+#[allow(dead_code)]
+#[path = "../src/http.rs"]
+mod http;
+
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -388,7 +392,8 @@ fn ai_maps_reasoning_flag_and_optional_fields() {
 #[test]
 fn ai_propagates_upstream_error_status_and_message() {
     for status in [400u16, 401, 402, 429, 500, 503] {
-        let upstream = MockUpstream::start(move |_| (status, r#"{"error":"secret detail"}"#.to_string()));
+        let upstream =
+            MockUpstream::start(move |_| (status, r#"{"error":"secret detail"}"#.to_string()));
         let (_running, port) = start_ai(Some("env-key"), config_for(&upstream));
         let body = format!(r#"{{"messages":{MESSAGES},"key":"body-key"}}"#);
         let reply = post_ai(port, &body);

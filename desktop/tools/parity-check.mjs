@@ -5,11 +5,11 @@
 //   node desktop/tools/parity-check.mjs [--exe <path>] [--rust-port <n>]
 //
 // 前置：
-//   - npm ci（Node 版的 /icons.js 取自 node_modules/lucide）
+//   - npm ci（本地版的 /icons.js 取自 node_modules/lucide）
 //   - powershell -File desktop\tools\build.ps1（生成 desktop\dist\xiaogit-desktop.exe）
 //   - 5178 端口空闲（未被 npm start 占用）
 //
-// 退出码：0 = 全部一致；1 = 存在差异；2 = 环境或启动失败。
+// 退出码：0 = 全部一致；1 = 存在差异；2 = 环境或启动失败（含正常路径未验证）。
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -52,7 +52,7 @@ function usage() {
     "  --exe <path>      桌面版可执行文件（默认 desktop/dist/xiaogit-desktop.exe）",
     "  --rust-port <n>   Rust 内置服务端口（默认自动选一个空闲端口，经 XIAOGIT_PORT 传入）",
     "",
-    "退出码：0 = 全部一致；1 = 存在差异；2 = 环境或启动失败。",
+    "退出码：0 = 全部一致；1 = 存在差异；2 = 环境或启动失败（含正常路径未验证）。",
   ].join("\n");
 }
 
@@ -266,8 +266,20 @@ const CASES = [
   },
 
   // /search（GitHub 数据易变：只比对结构与字段类型）
-  { name: "GET /search（缺省查询）", path: "/search", compare: "search" },
-  { name: "GET /search?q=rust+lang&page=2", path: "/search?q=rust+lang&page=2", compare: "search" },
+  // 走真实网络的正常用例标 expectStatus: 200：两端返回相同的非 200（如 GitHub 不可达 → 502）
+  // 记为未验证而不是 PASS。预期 502 的错误用例（不存在的仓库、非法 JSON）不标注，两端一致即 PASS。
+  {
+    name: "GET /search（缺省查询）",
+    path: "/search",
+    compare: "search",
+    expectStatus: 200,
+  },
+  {
+    name: "GET /search?q=rust+lang&page=2",
+    path: "/search?q=rust+lang&page=2",
+    compare: "search",
+    expectStatus: 200,
+  },
 
   // /images
   { name: "GET /images（缺参数）→ []", path: "/images" },
@@ -279,6 +291,7 @@ const CASES = [
   {
     name: "GET /images?id=microsoft/vscode&b=main",
     path: "/images?id=microsoft%2Fvscode&b=main",
+    expectStatus: 200,
   },
   {
     name: "GET /images（不存在的仓库）→ 502",
@@ -422,6 +435,15 @@ function compareReply(spec, nodeReply, rustReply) {
   if (nodeReply.status !== rustReply.status) {
     diffs.push(`状态码不同：Node ${nodeReply.status} / Rust ${rustReply.status}`);
   }
+  // 标注了 expectStatus 的用例（走真实网络的正常路径）要求两端都返回该状态码。
+  if (spec.expectStatus !== undefined) {
+    if (nodeReply.status !== spec.expectStatus) {
+      diffs.push(`Node 状态码 ${nodeReply.status}，期望 ${spec.expectStatus}`);
+    }
+    if (rustReply.status !== spec.expectStatus) {
+      diffs.push(`Rust 状态码 ${rustReply.status}，期望 ${spec.expectStatus}`);
+    }
+  }
   for (const headerName of ["content-type", "cache-control"]) {
     const nodeValue = headerText(nodeReply, headerName);
     const rustValue = headerText(rustReply, headerName);
@@ -452,13 +474,17 @@ function compareReply(spec, nodeReply, rustReply) {
   return diffs;
 }
 
-async function runCases(cases, pair) {
+/// 跑一组用例，返回 { passed, failed, unverified }。
+/// 标 expectStatus: 200 的正常用例两端返回相同的非 200 且正文一致（网络不可用等）时
+/// 记为未验证，不算 PASS；未标注的错误用例保持原语义（两端一致含预期 502 即 PASS）。
+async function runCases(cases, pair, sendFn = send) {
   let passed = 0;
   let failed = 0;
+  let unverified = 0;
   for (const spec of cases) {
     const [nodeResult, rustResult] = await Promise.allSettled([
-      send(pair.node.port, buildRequest(pair.node, spec)),
-      send(pair.rust.port, buildRequest(pair.rust, spec)),
+      sendFn(pair.node.port, buildRequest(pair.node, spec)),
+      sendFn(pair.rust.port, buildRequest(pair.rust, spec)),
     ]);
     if (nodeResult.status === "rejected" || rustResult.status === "rejected") {
       failed++;
@@ -471,7 +497,20 @@ async function runCases(cases, pair) {
       }
       continue;
     }
-    const diffs = compareReply(spec, nodeResult.value, rustResult.value);
+    const nodeReply = nodeResult.value;
+    const rustReply = rustResult.value;
+    if (
+      spec.expectStatus === 200 &&
+      nodeReply.status === rustReply.status &&
+      nodeReply.status !== 200 &&
+      nodeReply.body.equals(rustReply.body)
+    ) {
+      unverified++;
+      console.log(`UNVERIFIED  ${spec.name}`);
+      console.log(`      两端均返回 ${nodeReply.status}（网络不可用？），正常路径未验证`);
+      continue;
+    }
+    const diffs = compareReply(spec, nodeReply, rustReply);
     if (diffs.length === 0) {
       passed++;
       console.log(`PASS  ${spec.name}`);
@@ -481,7 +520,7 @@ async function runCases(cases, pair) {
       for (const line of diffs) console.log(`      ${line}`);
     }
   }
-  return { passed, failed };
+  return { passed, failed, unverified };
 }
 
 async function runPhase({ exe, rustPort, extraEnv = {}, cases, label = "" }) {
@@ -539,12 +578,14 @@ async function main() {
 
   let totalPassed = 0;
   let totalFailed = 0;
+  let totalUnverified = 0;
 
   try {
     try {
       const result = await runPhase({ exe: options.exe, rustPort, cases: CASES });
       totalPassed += result.passed;
       totalFailed += result.failed;
+      totalUnverified += result.unverified;
     } catch (err) {
       console.error(err.message);
       return 2;
@@ -561,6 +602,7 @@ async function main() {
       });
       totalPassed += result.passed;
       totalFailed += result.failed;
+      totalUnverified += result.unverified;
     } catch (err) {
       console.error(err.message);
       return 2;
@@ -569,22 +611,40 @@ async function main() {
     killAll();
   }
 
-  const total = totalPassed + totalFailed;
+  const total = totalPassed + totalFailed + totalUnverified;
   console.log("");
-  if (totalFailed === 0) {
-    console.log(`结果：${total} 项全部一致（PASS ${totalPassed} / DIFF 0）`);
-    return 0;
+  if (totalFailed > 0) {
+    const unverifiedNote = totalUnverified > 0 ? `，${totalUnverified} 项未验证` : "";
+    console.log(
+      `结果：${total} 项中 ${totalPassed} 项一致，${totalFailed} 项存在差异${unverifiedNote}`,
+    );
+    return 1;
   }
-  console.log(`结果：${total} 项中 ${totalPassed} 项一致，${totalFailed} 项存在差异`);
-  return 1;
+  if (totalUnverified > 0) {
+    console.log(
+      `结果：${totalPassed} 项一致，${totalUnverified} 项未验证（正常路径未覆盖，如网络不可用），不计为全部一致`,
+    );
+    return 2;
+  }
+  console.log(`结果：${total} 项全部一致（PASS ${totalPassed} / DIFF 0）`);
+  return 0;
 }
 
-main().then(
-  (code) => {
-    process.exitCode = code;
-  },
-  (err) => {
-    console.error(`对照测试异常：${err.stack || err.message || err}`);
-    process.exitCode = 2;
-  },
-);
+export { CASES, KEY_CASES, buildRequest, compareReply, runCases };
+
+// 仅作为脚本直接运行时执行 main；被测试 import 时不启动服务。
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (invokedDirectly) {
+  main().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (err) => {
+      console.error(`对照测试异常：${err.stack || err.message || err}`);
+      process.exitCode = 2;
+    },
+  );
+}
