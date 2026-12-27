@@ -46,9 +46,56 @@ fn main() {
         print_license();
         return;
     }
+    // 只运行内置服务、不创建窗口（对照测试/调试用）：配合 `XIAOGIT_PORT` 覆盖端口。
+    if args.iter().any(|arg| arg == "--serve") {
+        serve_only();
+        return;
+    }
     if let Err(err) = run() {
         fatal(&format!("小Git书启动失败：{err}"));
     }
+}
+
+/// 无窗口运行内置服务（对照测试/调试用），阻塞直到进程被终止。
+fn serve_only() {
+    let port = server::configured_port();
+    let listener = match server::bind(port) {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+    };
+    let running = server::serve(
+        listener,
+        server::Options {
+            api_key: env_api_key(),
+            test_routes: env_test_routes(),
+            on_focus: std::sync::Arc::new(|| {}),
+            github: github::Config::default(),
+            ai: ai::Config::default(),
+        },
+    );
+    println!("http://127.0.0.1:{}", running.port());
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    loop {
+        std::thread::park();
+    }
+}
+
+/// 启动时读取的 `DEEPSEEK_API_KEY`（空值视为未设置；仅内存，不落盘）。
+fn env_api_key() -> Option<String> {
+    std::env::var("DEEPSEEK_API_KEY")
+        .ok()
+        .filter(|key| !key.is_empty())
+}
+
+/// 是否启用自测慢路由（仅 `XIAOGIT_TEST_ROUTES=1` 时开启）。
+fn env_test_routes() -> bool {
+    std::env::var("XIAOGIT_TEST_ROUTES")
+        .map(|value| value == "1")
+        .unwrap_or(false)
 }
 
 fn print_license() {
@@ -76,13 +123,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     use wry::{WebContext, WebViewBuilder};
 
     let port = server::configured_port();
-    // 密钥只读启动时的环境变量（仅内存，不落盘）；空值视为未设置。
-    let api_key = std::env::var("DEEPSEEK_API_KEY")
-        .ok()
-        .filter(|key| !key.is_empty());
-    let test_routes = std::env::var("XIAOGIT_TEST_ROUTES")
-        .map(|value| value == "1")
-        .unwrap_or(false);
+    let api_key = env_api_key();
+    let test_routes = env_test_routes();
     // release 版仅 XIAOGIT_DEVTOOLS=1 时启用 devtools；debug 构建默认启用。
     let devtools = shell::devtools_enabled(
         cfg!(debug_assertions),

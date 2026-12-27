@@ -209,6 +209,30 @@ fn ai_rejects_non_post_foreign_origin_and_non_json_content_type() {
 }
 
 #[test]
+fn ai_rejected_post_with_body_returns_clean_403_without_connection_reset() {
+    let upstream = MockUpstream::start(|_| (200, OK_BODY.to_string()));
+    let (_running, port) = start_ai(None, config_for(&upstream));
+
+    // 提前返回 403 前丢弃未读请求体：客户端应能完整读到 403 响应，而不是连接被重置。
+    for attempt in 0..20 {
+        let reply = request_body(
+            port,
+            "POST",
+            "/ai",
+            &[
+                ("Origin", "http://evil.example"),
+                ("Content-Type", "application/json"),
+            ],
+            br#"{"messages":[{"role":"user","content":"hi"}]}"#,
+        );
+        assert_eq!(reply.status, 403, "attempt {attempt}");
+        assert_json_headers(&reply);
+        assert_eq!(reply.body, "{}", "attempt {attempt}");
+    }
+    assert!(upstream.requests().is_empty());
+}
+
+#[test]
 fn ai_rejects_body_over_35000_bytes_with_413() {
     let upstream = MockUpstream::start(|_| (200, OK_BODY.to_string()));
     let (_running, port) = start_ai(None, config_for(&upstream));

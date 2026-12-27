@@ -20,6 +20,7 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use server::Options;
 
@@ -244,6 +245,50 @@ fn search_caches_successful_responses_only() {
     // 不同查询另行出网。
     assert_eq!(request(port, "GET", "/search?q=y", &[]).status, 200);
     assert_eq!(upstream.requests().len(), 3);
+}
+
+#[test]
+fn cache_ttl_expiry_refetches_upstream() {
+    let upstream = MockUpstream::start(|_| (200, ITEMS_JSON.to_string()));
+    let config = github::Config {
+        ttl: Duration::from_millis(250),
+        ..config_for(&upstream)
+    };
+    let (_running, port) = start_with(config);
+
+    let first = request(port, "GET", "/search?q=x", &[]);
+    assert_eq!(first.status, 200);
+    let second = request(port, "GET", "/search?q=x", &[]);
+    assert_eq!(second.status, 200);
+    assert_eq!(second.body, first.body);
+    assert_eq!(upstream.requests().len(), 1, "hit within TTL must not refetch");
+
+    thread::sleep(Duration::from_millis(350));
+    let third = request(port, "GET", "/search?q=x", &[]);
+    assert_eq!(third.status, 200);
+    assert_eq!(third.body, first.body);
+    assert_eq!(upstream.requests().len(), 2, "expired entry must refetch");
+}
+
+#[test]
+fn cache_capacity_evicts_oldest_beyond_150_entries() {
+    let upstream = MockUpstream::start(|_| (200, r#"{"items":[]}"#.to_string()));
+    let (_running, port) = start_with(config_for(&upstream));
+
+    for i in 0..151 {
+        let path = format!("/search?q=q{i}");
+        assert_eq!(request(port, "GET", &path, &[]).status, 200, "{path}");
+    }
+    assert_eq!(upstream.requests().len(), 151);
+
+    // 较新的条目仍在缓存内，不再出网。
+    assert_eq!(request(port, "GET", "/search?q=q1", &[]).status, 200);
+    assert_eq!(request(port, "GET", "/search?q=q150", &[]).status, 200);
+    assert_eq!(upstream.requests().len(), 151);
+
+    // 最早的条目已被淘汰：再次请求重新出网。
+    assert_eq!(request(port, "GET", "/search?q=q0", &[]).status, 200);
+    assert_eq!(upstream.requests().len(), 152);
 }
 
 #[test]

@@ -145,7 +145,7 @@ pub fn serve(listener: TcpListener, options: Options) -> RunningServer {
     }
 }
 
-fn handle(request: Request, context: &Context) {
+fn handle(mut request: Request, context: &Context) {
     // 通用同源校验：Host 必须精确等于 127.0.0.1:<port>，且 Sec-Fetch-Site 不得为 cross-site。
     let mut host_headers = request
         .headers()
@@ -173,6 +173,7 @@ fn handle(request: Request, context: &Context) {
         let response = Response::from_data(body.to_vec())
             .with_chunked_threshold(usize::MAX)
             .with_header(header("Content-Type", content_type));
+        drain_body(&mut request);
         let _ = request.respond(response);
         return;
     }
@@ -238,8 +239,23 @@ fn json_response(status: u16, body: &str) -> Response<std::io::Cursor<Vec<u8>>> 
         .with_header(header("Cache-Control", "no-store"))
 }
 
-fn respond_json(request: Request, status: u16, body: &str) {
+fn respond_json(mut request: Request, status: u16, body: &str) {
+    drain_body(&mut request);
     let _ = request.respond(json_response(status, body));
+}
+
+/// 丢弃尚未读取的请求体（仅限已知长度且不超过上限），与上游 Node 行为对齐：
+/// 提前返回 403/404 等响应时若连接上还留着未读字节，关闭连接会触发 TCP RST
+/// （客户端读到 ECONNRESET），keep-alive 连接上的下一条请求也会从残留字节开始解析。
+fn drain_body(request: &mut Request) {
+    const MAX_DRAIN_BYTES: usize = 64 * 1024;
+    if request
+        .body_length()
+        .is_some_and(|length| length <= MAX_DRAIN_BYTES)
+    {
+        let mut sink = Vec::new();
+        let _ = request.as_reader().read_to_end(&mut sink);
+    }
 }
 
 /// 非 GitHub 状态错误的统一中文提示（上游 server.mjs 兜底文案）。
