@@ -111,10 +111,15 @@ fn devtools_enabled_in_release_only_with_env_one() {
 }
 
 #[test]
-fn permission_handler_allows_clipboard_read_and_leaves_others_default() {
+fn permission_handler_allows_clipboard_read_and_repeated_downloads() {
     use wry::{PermissionKind, PermissionResponse};
     assert_eq!(
         shell::permission_response(PermissionKind::ClipboardRead),
+        PermissionResponse::Allow
+    );
+    // 连续导出多个脚本时 WebView2 需要该权限，否则第二次下载被静默拦截。
+    assert_eq!(
+        shell::permission_response(PermissionKind::AutomaticDownloads),
         PermissionResponse::Allow
     );
     assert_eq!(

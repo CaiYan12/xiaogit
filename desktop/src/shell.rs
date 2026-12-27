@@ -1,4 +1,4 @@
-//! 外壳策略：导航/外链分类、剪贴板权限、devtools 开关（纯逻辑，可测试）。
+//! 外壳策略：导航/外链分类、剪贴板与下载权限、devtools 开关（纯逻辑，可测试）。
 //!
 //! 桌面版 06（#7）：窗内只允许本应用 origin；其它 http(s) 链接交系统默认浏览器；
 //! 非 http(s) 协议一律拒绝。
@@ -56,10 +56,13 @@ pub fn devtools_enabled(is_debug: bool, env_value: Option<&str>) -> bool {
     is_debug || env_value == Some("1")
 }
 
-/// 权限回调：仅放行剪贴板读取（写操作在安全上下文 + 用户手势下默认可用），其余走默认流程。
+/// 权限回调：放行剪贴板读取与同一页面内的多次自动下载（连续导出脚本时 WebView2 会请求
+/// 该权限，默认行为会静默拦截第二次下载）；其余走默认流程。
 pub fn permission_response(kind: PermissionKind) -> PermissionResponse {
     match kind {
-        PermissionKind::ClipboardRead => PermissionResponse::Allow,
+        PermissionKind::ClipboardRead | PermissionKind::AutomaticDownloads => {
+            PermissionResponse::Allow
+        }
         _ => PermissionResponse::Default,
     }
 }
