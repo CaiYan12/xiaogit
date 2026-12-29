@@ -15,8 +15,8 @@ mod version;
 mod win;
 mod window_state;
 
-/// 窗口底色，防止 WebView2 加载期间白闪。
-const BACKGROUND: (u8, u8, u8, u8) = (0xf5, 0xf5, 0xf7, 0xff);
+/// 窗口与 WebView2 底色：与上游 `body` 默认背景（white）一致，避免透过 `body` 露出灰底。
+const BACKGROUND: (u8, u8, u8, u8) = (0xff, 0xff, 0xff, 0xff);
 const ICON_32: &[u8] = include_bytes!("../icon-32.rgba");
 /// 单实例命名互斥量（仅本机会话）。
 const INSTANCE_MUTEX: &str = "Local\\xiaogit-desktop";
